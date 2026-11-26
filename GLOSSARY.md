@@ -159,6 +159,22 @@ _Avoid_: "tab title" (the computed string, which may or may not be the current l
 The name herdr shows for a workspace. blf looks workspaces up by it, ignoring case, and never changes it.
 _Avoid_: "workspace title", "workspace name" (herdr calls the field `label`; "title" is kept for the **tab title** and **terminal title**).
 
+**grouped view** (blf top):
+The view that answers "what is using my CPU and memory?". It lists one **app row** per app or program, and it is the view shown at start.
+_Avoid_: "hog mode", "flat view".
+
+**tree view** (blf top):
+The view that shows which process started which, as the full parent tree. Each parent has its own numbers and a total that includes everything under it.
+_Avoid_: "accurate mode", "process mode".
+
+**app row** (blf top):
+One line of the **grouped view**: either an app bundle with its helpers, or all copies of one program, wherever they were started. A program started in a terminal is not part of the terminal's row.
+_Avoid_: "group", "app" for the row itself.
+
+**owner** (blf top):
+The highest parent of a process below the system's first process, such as a terminal, `gx` or an SSH session. Shown as a note like "under kitty".
+_Avoid_: "host", "responsible process" (a macOS term that can name a different process).
+
 ## Relationships
 
 - `blf copy <text>` copies **content** (a string) to the clipboard — the content comes from the arguments, or from stdin when the sole argument is `-` (`blf copy -`).
