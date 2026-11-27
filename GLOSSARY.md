@@ -171,6 +171,10 @@ _Avoid_: "accurate mode", "process mode".
 One line of the **grouped view**: either an app bundle with its helpers, or all copies of one program, wherever they were started. A program started in a terminal is not part of the terminal's row.
 _Avoid_: "group", "app" for the row itself.
 
+**system row** (blf top):
+An **app row** for processes of root or another system user. It shows CPU and memory like other rows, but it cannot be quit or force quit.
+_Avoid_: "root row", "locked process".
+
 **quit** (blf top):
 Asking an app or process to stop, so that it can save or ask first if it knows how. It may refuse or take a while.
 _Avoid_: "kill" in on-screen text.
