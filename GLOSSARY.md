@@ -183,6 +183,10 @@ _Avoid_: "kill" in on-screen text.
 Stopping an app or process at once, with no chance to save. Unsaved work is lost.
 _Avoid_: "kill -9", "hard kill".
 
+**impact** (blf top):
+How much of this Mac a row uses, taken from whichever is larger: its share of all CPU cores or its share of all memory. It is the default sort order.
+_Avoid_: "score", "weight", adding the two shares together.
+
 **owner** (blf top):
 The highest parent of a process below the system's first process, such as a terminal, `gx` or an SSH session. Shown as a note like "under kitty".
 _Avoid_: "host", "responsible process" (a macOS term that can name a different process).
