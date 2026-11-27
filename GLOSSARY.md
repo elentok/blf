@@ -168,7 +168,7 @@ The view that shows which process started which, as the full parent tree. Each p
 _Avoid_: "accurate mode", "process mode".
 
 **app row** (blf top):
-One line of the **grouped view**: either an app bundle with its helpers, or all copies of one program, wherever they were started. A program started in a terminal is not part of the terminal's row.
+One line of the **grouped view**: either an app bundle with its helpers, or all copies of one program, wherever they were started. A program started in a terminal is not part of the terminal's row. Each web app added to the Dock from Safari counts as its own app, under its own name.
 _Avoid_: "group", "app" for the row itself.
 
 **system row** (blf top):
