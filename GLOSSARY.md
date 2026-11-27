@@ -171,6 +171,14 @@ _Avoid_: "accurate mode", "process mode".
 One line of the **grouped view**: either an app bundle with its helpers, or all copies of one program, wherever they were started. A program started in a terminal is not part of the terminal's row.
 _Avoid_: "group", "app" for the row itself.
 
+**quit** (blf top):
+Asking an app or process to stop, so that it can save or ask first if it knows how. It may refuse or take a while.
+_Avoid_: "kill" in on-screen text.
+
+**force quit** (blf top):
+Stopping an app or process at once, with no chance to save. Unsaved work is lost.
+_Avoid_: "kill -9", "hard kill".
+
 **owner** (blf top):
 The highest parent of a process below the system's first process, such as a terminal, `gx` or an SSH session. Shown as a note like "under kitty".
 _Avoid_: "host", "responsible process" (a macOS term that can name a different process).
