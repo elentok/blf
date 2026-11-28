@@ -407,6 +407,8 @@ Screen, refresh and cost (stories 68 to 75)
 
 **Mock states**
 
+Each line names its `TestMockStates` scenario after the width.
+
 The map has no stored mock, so the paths are `branch:path`. Read one with `git show <branch>:<path>`
 into a temporary file. Differences listed under "Where the mocks differ" are expected.
 
@@ -414,12 +416,12 @@ Each `TestMockStates` subtest renders with a fixed true-color profile and writes
 included, to a file. With `-v` it logs the file's path. The check compares that file, or the output of
 `tmux capture-pane -e -p` from a live run, with the mock state, including colors and bold.
 
-- `prototype/top-layout-mocks:docs/prototypes/top-layout/blf-top-layouts.html` (`#v=B`), state `Normal, one row selected`, width 96, scenario `top-grouped`, parts: header bars, swap and pressure line, column heading, app rows, process count, memory bars, selected open row, process lines with guides, "N more" line, help line.
-- `prototype/top-layout-mocks:docs/prototypes/top-layout/blf-top-layouts.html` (`#v=B`), state `After pressing x (kill confirmation)`, width 96, scenario `top-grouped-quit`, parts: faded list, centred red box, title with name, count and memory line, busy line, confirm button, force quit and cancel keys.
-- `prototype/top-tree-view:docs/prototypes/top-tree/blf-top-tree.html`, state `At start: all parents closed`, width 96, scenario `top-tree-closed`, parts: header, view line, column heading, closed parent arrows, bold parent names, own notes, total columns, memory bars, "↓ N more" line, help line.
-- `prototype/top-tree-view:docs/prototypes/top-tree/blf-top-tree.html`, state `96 columns, some branches open`, width 96, scenario `top-tree-open`, parts: tree guides, open arrows, selected line, grey notes, "system" note, own notes, colored cores.
-- `prototype/top-tree-view:docs/prototypes/top-tree/blf-top-tree.html`, state `60 columns, a long chain open`, width 60, scenario `top-tree-narrow-chain`, parts: short header labels, 2-column indent, no memory bar, own note on the selected line only, cut grey notes.
-- `prototype/top-tree-view:docs/prototypes/top-tree/blf-top-tree.html`, state `After pressing x on a parent`, width 96, scenario `top-tree-quit`, parts: faded list, centred red box, title, `y` choice with memory, `a` choice with count and memory, force quit and cancel keys.
+- `prototype/top-layout-mocks:docs/prototypes/top-layout/blf-top-layouts.html` (`#v=B`), state `Normal, one row selected`, width 96, `top-grouped`, parts: header bars, swap and pressure line, column heading, app rows, process count, memory bars, selected open row, process lines with guides, "N more" line, help line.
+- `prototype/top-layout-mocks:docs/prototypes/top-layout/blf-top-layouts.html` (`#v=B`), state `After pressing x (kill confirmation)`, width 96, `top-grouped-quit`, parts: faded list, centred red box, title with name, count and memory line, busy line, confirm button, force quit and cancel keys.
+- `prototype/top-tree-view:docs/prototypes/top-tree/blf-top-tree.html`, state `At start: all parents closed`, width 96, `top-tree-closed`, parts: header, view line, column heading, closed parent arrows, bold parent names, own notes, total columns, memory bars, "↓ N more" line, help line.
+- `prototype/top-tree-view:docs/prototypes/top-tree/blf-top-tree.html`, state `96 columns, some branches open`, width 96, `top-tree-open`, parts: tree guides, open arrows, selected line, grey notes, "system" note, own notes, colored cores.
+- `prototype/top-tree-view:docs/prototypes/top-tree/blf-top-tree.html`, state `60 columns, a long chain open`, width 60, `top-tree-narrow-chain`, parts: short header labels, 2-column indent, no memory bar, own note on the selected line only, cut grey notes.
+- `prototype/top-tree-view:docs/prototypes/top-tree/blf-top-tree.html`, state `After pressing x on a parent`, width 96, `top-tree-quit`, parts: faded list, centred red box, title, `y` choice with memory, `a` choice with count and memory, force quit and cancel keys.
 
 ## Out of Scope
 
