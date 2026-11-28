@@ -44,81 +44,82 @@ Grouped view
 12. As a Mac user, I want one row per app bundle that includes its helpers, so that an app's real total is one number.
 13. As a Safari user, I want Safari's web page, network and GPU processes counted under Safari, so that Safari's total is honest.
 14. As a Safari user, I want each web app from the Dock as its own row under its own name, so that I can tell them apart from Safari.
-15. As a developer, I want all copies of one program in one row, so that ten `claude` sessions show one total.
-16. As a developer, I want a program started in a terminal to have its own row, so that the terminal's row shows only the terminal.
-17. As a developer, I want rows named after the command I ran, so that I see `claude` and not a version number.
-18. As a developer, I want `node`, `python`, `ruby`, `bun` and `deno` rows named after the script or module, so that I can tell my tools apart.
-19. As a Mac user, I want each row to show a process count when it has more than one, so that I know there is something to open.
-20. As a Mac user, I want each row to show memory, a memory bar and CPU in cores, so that I can compare rows at a glance.
-21. As a Mac user, I want an idle CPU number shown as a dim dot and busy numbers colored, so that busy rows stand out.
-22. As a developer, I want an "under kitty" note on rows and process lines, so that I know where a program was started.
-23. As a Mac user, I want to open a row and see its 5 biggest processes, so that I find the heavy one.
-24. As a Mac user, I want an "N more" line with the memory of the hidden processes, which I can open, so that I can reach all of them.
-25. As a developer, I want each process line to show its working folder and arguments, so that I know which session it is.
-26. As a Mac user, I want a process line to start with the process name when it differs from the row name, so that I can tell an app's helpers apart.
-27. As a Mac user, I want the number that put a row in its place to be bold, so that I see why it ranks high.
+15. As a Mac user with two copies of an app, I want same-named rows to show their app folder, so that I quit the right copy.
+16. As a developer, I want all copies of one program in one row, so that ten `claude` sessions show one total.
+17. As a developer, I want a program started in a terminal to have its own row, so that the terminal's row shows only the terminal.
+18. As a developer, I want rows named after the command I ran, so that I see `claude` and not a version number.
+19. As a developer, I want `node`, `python`, `ruby`, `bun` and `deno` rows named after the script or module, so that I can tell my tools apart.
+20. As a Mac user, I want each row to show a process count when it has more than one, so that I know there is something to open.
+21. As a Mac user, I want each row to show memory, a memory bar and CPU in cores, so that I can compare rows at a glance.
+22. As a Mac user, I want an idle CPU number shown as a dim dot and busy numbers colored, so that busy rows stand out.
+23. As a developer, I want an "under kitty" note on rows and process lines, so that I know where a program was started.
+24. As a Mac user, I want to open a row and see its 5 biggest processes, so that I find the heavy one.
+25. As a Mac user, I want an "N more" line with the memory of the hidden processes, which I can open, so that I can reach all of them.
+26. As a developer, I want each process line to show its working folder and arguments, so that I know which session it is.
+27. As a Mac user, I want a process line to start with the process name when it differs from the row name, so that I can tell an app's helpers apart.
+28. As a Mac user, I want the number that put a row in its place to be bold, so that I see why it ranks high.
 
 System processes
 
-28. As a Mac user, I want processes of root and system users as rows with CPU and memory, so that I can see when macOS itself is the cause.
-29. As a Mac user, I want system rows marked "system" and kept apart from my rows of the same name, so that I know which ones I can stop.
-30. As a Mac user, I want `x` on a system row to only explain that it cannot be quit, so that nothing happens by mistake.
+29. As a Mac user, I want processes of root and system users as rows with CPU and memory, so that I can see when macOS itself is the cause.
+30. As a Mac user, I want system rows marked "system" and kept apart from my rows of the same name, so that I know which ones I can stop.
+31. As a Mac user, I want `x` on a system row to only explain that it cannot be quit, so that nothing happens by mistake.
 
 Sort, search and moving
 
-31. As a Mac user, I want rows sorted by impact at start, so that both memory hogs and CPU hogs rise to the top.
-32. As a Mac user, I want `s` to switch between impact, CPU and memory order and see the order's name, so that I can ask a narrower question.
-33. As a Mac user, I want to move with the arrows or `j` and `k`, and jump with `g` and `G`, so that I can drive the list quickly.
-34. As a Mac user, I want the screen to hold still for 5 seconds after I move, so that rows do not jump while I aim.
-35. As a Mac user, I want the selection to stay on the top row until I move it, and then to follow my row, so that I keep my place.
-36. As a Mac user, I want the selection to stay at the same position when my row disappears, so that the cursor does not jump away.
-37. As a Mac user, I want to open and close rows with the arrows, `h`, `l` or `enter`, so that both habits work.
-38. As a developer, I want `/` to filter by name, working folder and arguments, so that I find one session among many.
-39. As a Mac user, I want a matching row to open and show every matching process, so that I do not have to expand it myself.
-40. As a Mac user, I want `enter` to keep a filter and `esc` to clear it, so that I control when the full list returns.
-41. As a Mac user, I want the header bars to show the whole Mac while I search, so that totals stay true.
-42. As a new user, I want a short help line and a `?` box with all keys, so that I learn the tool inside it.
+32. As a Mac user, I want rows sorted by impact at start, so that both memory hogs and CPU hogs rise to the top.
+33. As a Mac user, I want `s` to switch between impact, CPU and memory order and see the order's name, so that I can ask a narrower question.
+34. As a Mac user, I want to move with the arrows or `j` and `k`, and jump with `g` and `G`, so that I can drive the list quickly.
+35. As a Mac user, I want the screen to hold still for 5 seconds after I move, so that rows do not jump while I aim.
+36. As a Mac user, I want the selection to stay on the top row until I move it, and then to follow my row, so that I keep my place.
+37. As a Mac user, I want the selection to stay at the same position when my row disappears, so that the cursor does not jump away.
+38. As a Mac user, I want to open and close rows with the arrows, `h`, `l` or `enter`, so that both habits work.
+39. As a developer, I want `/` to filter by name, working folder and arguments, so that I find one session among many.
+40. As a Mac user, I want a matching row to open and show every matching process, so that I do not have to expand it myself.
+41. As a Mac user, I want `enter` to keep a filter and `esc` to clear it, so that I control when the full list returns.
+42. As a Mac user, I want the header bars to show the whole Mac while I search, so that totals stay true.
+43. As a new user, I want a short help line and a `?` box with all keys, so that I learn the tool inside it.
 
 Tree view
 
-43. As a developer, I want `tab` to switch between the grouped and tree views, so that I can see what started what.
-44. As a developer, I want parents to show totals and a note with their own numbers, so that I find the heavy branch.
-45. As a developer, I want the tree to start closed and a chain of single children to open in one step, so that deep trees stay short.
-46. As a developer, I want branches sorted by total in the chosen order, so that the heavy branch is first.
-47. As a developer, I want `left` on a leaf or closed line to go to its parent, so that I can climb the tree.
-48. As a developer, I want `tab` to keep my selected app or process, so that I do not search for it twice.
-49. As a developer, I want a search in the tree to show matches with their parents and hide other branches, so that I see where a match came from.
+44. As a developer, I want `tab` to switch between the grouped and tree views, so that I can see what started what.
+45. As a developer, I want parents to show totals and a note with their own numbers, so that I find the heavy branch.
+46. As a developer, I want the tree to start closed and a chain of single children to open in one step, so that deep trees stay short.
+47. As a developer, I want branches sorted by total in the chosen order, so that the heavy branch is first.
+48. As a developer, I want `left` on a leaf or closed line to go to its parent, so that I can climb the tree.
+49. As a developer, I want `tab` to keep my selected app or process, so that I do not search for it twice.
+50. As a developer, I want a search in the tree to show matches with their parents and hide other branches, so that I see where a match came from.
 
 Quit and force quit
 
-50. As a Mac user, I want `x` to quit an app the way Cmd+Q does, so that it can save or ask first.
-51. As a developer, I want `x` on any other process to ask it to stop, so that it can clean up.
-52. As a Mac user, I want `X`, or `f` in the quit box, to force quit after a second look, so that I can stop a stuck process.
-53. As a Mac user, I want every quit confirmed with `y`, never with `enter`, so that I do not quit by accident.
-54. As a Mac user, I want the box to show what will be quit, how much memory it frees and what is busy, so that I can decide.
-55. As a developer, I want to quit a whole row or just one process in it, so that I can stop one session and keep the others.
-56. As a developer, I want to quit one tree process or the whole branch under it, so that I can stop a runaway build.
-57. As a Mac user, I want a row or branch quit to include processes hidden by search or "N more", so that "all" means all.
-58. As a Mac user, I want only the processes listed in the box to be signalled, and only if they are still the same ones, so that a reused process number is never hit.
-59. As a Mac user, I want "quitting…" and later "still running" marks, so that I know what happened.
-60. As a Mac user, I want to be told at once when an app declines to quit, so that I can look at its window.
-61. As a Mac user, I want `x` on something still running to offer force quit, so that the next step is obvious.
-62. As a Mac user, I want `x` on one session never to force quit its sibling sessions, so that a mark on one line does not widen the next action.
-63. As a Mac user, I want to quit helpers that an app left behind, so that I can free their memory.
-64. As a Mac user, I want a short note when something was already gone or could not be quit, so that I am not left guessing.
-65. As a developer, I want a warning before I quit the shell or terminal that runs `blf top`, so that I know the screen will close.
-66. As a Mac user, I want `blf top` never to signal itself, so that a group quit does not end my session.
+51. As a Mac user, I want `x` to quit an app the way Cmd+Q does, so that it can save or ask first.
+52. As a developer, I want `x` on any other process to ask it to stop, so that it can clean up.
+53. As a Mac user, I want `X`, or `f` in the quit box, to force quit after a second look, so that I can stop a stuck process.
+54. As a Mac user, I want every quit confirmed with `y`, never with `enter`, so that I do not quit by accident.
+55. As a Mac user, I want the box to show what will be quit, how much memory it frees and what is busy, so that I can decide.
+56. As a developer, I want to quit a whole row or just one process in it, so that I can stop one session and keep the others.
+57. As a developer, I want to quit one tree process or the whole branch under it, so that I can stop a runaway build.
+58. As a Mac user, I want a row or branch quit to include processes hidden by search or "N more", so that "all" means all.
+59. As a Mac user, I want only the processes listed in the box to be signalled, and only if they are still the same ones, so that a reused process number is never hit.
+60. As a Mac user, I want "quitting…" and later "still running" marks, so that I know what happened.
+61. As a Mac user, I want to be told at once when an app declines to quit, so that I can look at its window.
+62. As a Mac user, I want `x` on something still running to offer force quit, so that the next step is obvious.
+63. As a Mac user, I want `x` on one session never to force quit its sibling sessions, so that a mark on one line does not widen the next action.
+64. As a Mac user, I want to quit helpers that an app left behind, so that I can free their memory.
+65. As a Mac user, I want a short note when something was already gone or could not be quit, so that I am not left guessing.
+66. As a developer, I want a warning before I quit the shell or terminal that runs `blf top`, so that I know the screen will close.
+67. As a Mac user, I want `blf top` never to signal itself, so that a group quit does not end my session.
 
 Screen, refresh and cost
 
-67. As a Mac user, I want the numbers to refresh every 2 seconds, and every 10 seconds when the terminal has no focus, so that the view is live without wasting power.
-68. As a Mac user, I want the list to wait while a confirm box is open, so that what I confirm does not change under me.
-69. As a Mac user with a narrow terminal, I want less important parts to go first, so that name, memory and CPU stay readable.
-70. As a Mac user with a short terminal, I want spacing to go before content, so that I still see many rows.
-71. As a Mac user with a very small terminal, I want a "terminal too small" message, so that I do not read a broken layout.
-72. As a Mac user, I want a failed read to show a note and keep running, so that one error does not end the session.
-73. As a Mac user, I want `blf top` to use little CPU and memory, so that it is not one of the culprits.
-74. As a blf maintainer, I want the release to keep cross-building without cgo, so that shipping stays the same.
+68. As a Mac user, I want the numbers to refresh every 2 seconds, and every 10 seconds when the terminal has no focus, so that the view is live without wasting power.
+69. As a Mac user, I want the list to wait while a confirm box is open, so that what I confirm does not change under me.
+70. As a Mac user with a narrow terminal, I want less important parts to go first, so that name, memory and CPU stay readable.
+71. As a Mac user with a short terminal, I want spacing to go before content, so that I still see many rows.
+72. As a Mac user with a very small terminal, I want a "terminal too small" message, so that I do not read a broken layout.
+73. As a Mac user, I want a failed read to show a note and keep running, so that one error does not end the session.
+74. As a Mac user, I want `blf top` to use little CPU and memory, so that it is not one of the culprits.
+75. As a blf maintainer, I want the release to keep cross-building without cgo, so that shipping stays the same.
 
 ## Implementation Decisions
 
@@ -136,7 +137,7 @@ Screen, refresh and cost
 ### Reading processes
 
 - The process list comes from the `kern.proc.all` sysctl: pid, parent, user, start time and short name.
-- A process is **yours** when its user id equals yours. All others are **system** processes.
+- A process is **yours** when its effective user id (`Eproc.Ucred.Uid`) equals your effective user id. All others are **system** processes, including commands you started with `sudo` and setuid programs that run as another user.
 - A process identity is its pid plus its start time.
 - For your processes, CPU time and memory come from `proc_pid_rusage` flavor V0. Memory is the physical footprint. CPU time is in Mach ticks and must be converted with `mach_timebase_info`.
 - Your processes also need the executable path, the arguments (`KERN_PROCARGS2`, only the first `argc` strings), the responsible process (`responsibility_get_pid_responsible_for_pid`) and the working folder (`proc_pidinfo` flavor 9, 2352 bytes, path at offset 152).
@@ -147,6 +148,7 @@ Screen, refresh and cost
 - `blf top` leaves its own `ps` process out of the list.
 - CPU of a process is the change in its CPU time divided by the monotonic time between two samples, in cores. System rows use the same method on `ps` CPU time, never the `%cpu` column.
 - A process with only one sample shows an ellipsis and counts as 0 CPU.
+- Before the second CPU sample, the CPU bar is empty and its label shows an ellipsis in place of the percent and cores.
 - A read that starts less than half a second after the last CPU sample keeps the old CPU numbers and the old baseline. This stops the read after a quit from showing noise.
 - Whole-Mac CPU comes from `host_statistics` CPU load ticks over two samples. Total memory is `hw.memsize`. Used memory is app memory (internal minus purgeable) plus wired plus compressed, from `host_statistics64`. Swap is `vm.swapusage`. Pressure is `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical.
 - `kernel_task` has no line, because `ps` does not list pid 0 for a normal user. The CPU bar still counts it.
@@ -187,6 +189,8 @@ Screen, refresh and cost
 - The **owner** of a process is its highest ancestor below `launchd`. The note reads "under" plus the owner's row name. A process directly under `launchd`, or whose owner is in its own row, has no note.
 - Each process line shows its note. A closed row shows it only when every process in it has the same owner name.
 - System rows show a grey "system" note instead.
+- When two of your app bundle rows have the same name, each shows the folder that holds its bundle, with `~` for home, as a grey note in place of the owner note. A Safari web app's bundle is its `--bundlepath`, not the system's `Web App.app`. Process lines keep their own notes. Every confirm box for such a row, or for one of its processes, shows the same folder, also on a narrow screen where the row note is hidden. A quit mark replaces the folder note like any other note.
+- In the tree view, a line of your process that belongs to such a row starts its grey note with the same folder. Its confirm box, for the line alone or the branch under it, shows the folder too. A narrow screen may cut the note, but the box keeps the folder.
 - In an open app bundle row, and for any process whose name differs from its row name, a process line starts with the process name, then the working folder, then the arguments. Other lines show folder, then arguments. Arguments exclude the program name. The home folder is written as `~`.
 - A system process line shows the `ps` command line and no working folder.
 - A narrow screen cuts arguments first, then the folder. The confirm box uses the same text.
@@ -219,7 +223,8 @@ Screen, refresh and cost
   - Under 16 lines the swap and pressure line and all spacer lines go.
 - Under 50 columns or 12 lines the screen shows only "terminal too small". `q` and `ctrl+c` still exit.
 - The help line lists move, open, quit, force quit, search, sort, view, exit and `? help`. A narrow screen drops entries from the end and always keeps `? help`.
-- A bottom note replaces the help line until the next key press. That key also does its normal job.
+- A bottom note replaces the help line, or the kept search text, until the next key press. That key also does its normal job.
+- While a search is being typed, the search text stays. A note that arrives then waits, and shows after `enter` or `esc`. If several wait, the newest shows.
 
 ### Keys and selection
 
@@ -353,45 +358,45 @@ sleeps, under the unique name `blftop-victim`, in a temporary folder.
 Starting and the header (stories 1 to 10)
 
 - Flows: none.
-- `go test ./internal/... -run 'TestHeader'` exits 0. It covers the first screen, the ellipsis, bar texts and every warning color.
+- `go test ./internal/... -run 'TestHeader'` exits 0. It covers the first screen, including the empty CPU bar labelled with an ellipsis, the process ellipsis, bar texts and every warning color.
 - Command tests for a non-macOS system and for user id 0 expect the two messages and exit code 1.
 - `go run . top --help` exits 0 and lists no flags other than help.
 - Live: start `blf top` in `tmux` at 96x30. Within 2 seconds the screen has both bars, swap, pressure and CPU numbers. `q` ends it, and so does `ctrl+c` on a second run.
 
-Grouped view (stories 11 to 27)
+Grouped view (stories 11 to 28)
 
 - Flows: none.
-- `-run 'TestGrouping'` covers bundles, helpers, web apps, program names, script runners, owner notes, counts, process line text, "N more" and bold numbers.
+- `-run 'TestGrouping'` covers bundles, helpers, web apps, same-named app rows and their folder notes (with a web app and a normal app of the same name), the split between your and system processes by effective user id, program names, script runners, owner notes, counts, process line text, "N more" and bold numbers.
 - Mock look: state `Normal, one row selected`.
 - Live: start two `blftop-victim` processes from different folders. Search for the name. One row shows count 2, and its lines show both folders.
 
-System processes (stories 28 to 30)
+System processes (stories 29 to 31)
 
 - Flows: none.
 - `-run 'TestSystemRows'` covers separate rows, the note, `ps` CPU deltas, the left-out `ps` child, and `x` with no sender call.
 - Live: a row marked "system" is listed, and `x` on it only shows a note.
 
-Sort, search and moving (stories 31 to 42)
+Sort, search and moving (stories 32 to 43)
 
 - Flows: none.
-- `-run 'TestSortSearchKeys'` covers the three orders, the freeze with the fake clock, selection rules, all keys, search, the help line and the `?` box.
+- `-run 'TestSortSearchKeys'` covers the three orders, the freeze with the fake clock, selection rules, all keys, search, the help line, notes that wait while a search is typed, and the `?` box.
 - Live: press `s` twice and `?`, and capture each screen.
 
-Tree view (stories 43 to 49)
+Tree view (stories 44 to 50)
 
 - Flows: none.
-- `-run 'TestTree'` covers totals, own notes, chain opening, order, `left`, `tab` selection and tree search.
+- `-run 'TestTree'` covers totals, own notes, folder notes for same-named apps, chain opening, order, `left`, `tab` selection and tree search.
 - Mock look: states `At start: all parents closed`, `96 columns, some branches open` and `60 columns, a long chain open`.
 
-Quit and force quit (stories 50 to 66)
+Quit and force quit (stories 51 to 67)
 
 - Flows: none.
-- `-run 'TestQuit'` covers every target rule, each reply code, identity checks, marks, notes, the warning and the self skip.
+- `-run 'TestQuit'` covers every target rule, each reply code, identity checks, marks, notes, the folder in the box for same-named apps (in both views, with a web app and a normal app of the same name), the warning and the self skip.
 - `go test ./...` on macOS runs the darwin sender test.
 - Mock look: states `After pressing x (kill confirmation)` and `After pressing x on a parent`.
 - Live: search for `blftop-victim`, quit one process line with `x` and `y`, and check with `pgrep` that exactly one is gone. Force quit the other with `X` and `y`. Quit no other process.
 
-Screen, refresh and cost (stories 67 to 74)
+Screen, refresh and cost (stories 68 to 75)
 
 - Flows: none.
 - `-run 'TestRefresh|TestLayout'` covers both intervals, focus return, paused reads, failed reads, and widths and heights on both sides of 50, 80, 12, 16 and 30.
@@ -404,6 +409,10 @@ Screen, refresh and cost (stories 67 to 74)
 
 The map has no stored mock, so the paths are `branch:path`. Read one with `git show <branch>:<path>`
 into a temporary file. Differences listed under "Where the mocks differ" are expected.
+
+Each `TestMockStates` subtest renders with a fixed true-color profile and writes the frame, ANSI codes
+included, to a file. With `-v` it logs the file's path. The check compares that file, or the output of
+`tmux capture-pane -e -p` from a live run, with the mock state, including colors and bold.
 
 - `prototype/top-layout-mocks:docs/prototypes/top-layout/blf-top-layouts.html` (`#v=B`), state `Normal, one row selected`, width 96, scenario `top-grouped`, parts: header bars, swap and pressure line, column heading, app rows, process count, memory bars, selected open row, process lines with guides, "N more" line, help line.
 - `prototype/top-layout-mocks:docs/prototypes/top-layout/blf-top-layouts.html` (`#v=B`), state `After pressing x (kill confirmation)`, width 96, scenario `top-grouped-quit`, parts: faded list, centred red box, title with name, count and memory line, busy line, confirm button, force quit and cancel keys.
