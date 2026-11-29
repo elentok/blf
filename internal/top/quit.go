@@ -17,6 +17,9 @@ const (
 	confirmWidth  = 60 // the widest inside of a confirm box
 	confirmMargin = 4  // columns a narrower screen keeps outside of that inside
 	confirmIndent = 3  // before the content, and kept free after it
+
+	choiceLabelWidth  = 25 // what a choice covers, with the gap before it
+	choiceMemoryWidth = 8
 )
 
 // confirmBox is the open confirm box. All of it is taken when it opens, so what
@@ -293,11 +296,14 @@ func (b confirmBox) lines(screenWidth, screenHeight int) []string {
 
 	widest := b.targets
 	content = append(content, "")
+	between := 0 // the blank line between the two choices, when there is one
 	if b.branch != nil {
 		widest = b.branch
 		under := fmt.Sprintf("%d under it", len(b.branch))
 		if len(b.targets) > 0 {
 			content = append(content, choice("y", "only this process", totalMemory(b.targets), room))
+			between = len(content)
+			content = append(content, "")
 			under = fmt.Sprintf("it and %d under it", len(b.branch)-len(b.targets))
 		}
 		content = append(content, choice("a", under, totalMemory(b.branch), room))
@@ -327,10 +333,15 @@ func (b confirmBox) lines(screenWidth, screenHeight int) []string {
 		content = append(content, redStyle.Render("Unsaved work will be lost"))
 	}
 	content = append(content, "", b.keys(room), "")
-	// On a screen that is too short, the padding goes first. That is enough: the
-	// rest of the tallest box fits the lowest screen that shows the list.
+	// On a screen that is too short, the padding goes first, and then the blank
+	// line between the choices. That is enough: the rest of the tallest box fits
+	// the lowest screen that shows the list.
 	if len(content)+2 > screenHeight { // two border lines
 		content = content[1 : len(content)-1]
+		between--
+		if between > 0 && len(content)+2 > screenHeight {
+			content = slices.Delete(content, between, between+1)
+		}
 	}
 
 	for i, line := range content {
@@ -353,12 +364,19 @@ func totalMemory(procs []Proc) uint64 {
 	return memory
 }
 
-// choice is a button for one set of targets, its memory at the right edge.
+// choice is the key button of one set of targets, what it covers and its memory.
+// The memory ends in the same column for both choices, or at the edge of a box
+// that is too narrow for that.
 func choice(key, text string, memory uint64, room int) string {
-	button := buttonStyle.Render(" " + key + "  " + text + " ")
+	button := buttonStyle.Render(" " + key + " ")
+	label := "  " + text
 	size := formatMemory(memory)
-	gap := max(1, room-lipgloss.Width(button)-len(size))
-	return button + strings.Repeat(" ", gap) + subStyle.Render(size)
+	end := min(room, lipgloss.Width(button)+choiceLabelWidth+choiceMemoryWidth)
+	gap := max(1, end-lipgloss.Width(button)-lipgloss.Width(label)-len(size))
+	// The part of the gap that belongs to the memory column.
+	lead := max(0, min(gap, choiceMemoryWidth-len(size)))
+	return button + textStyle.Render(label+strings.Repeat(" ", gap-lead)) +
+		subStyle.Render(strings.Repeat(" ", lead)+size)
 }
 
 // keys is the line of the box keys. Without a choice, the confirm key is a button

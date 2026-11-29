@@ -271,8 +271,8 @@ func TestLayout(t *testing.T) {
 			"Force quit Foo?",
 			"/Applications",
 			"",
-			" y  only this process             2.0 GB",
-			" a  it and 1 under it             3.0 GB",
+			" y   only this process        2.0 GB",
+			" a   it and 1 under it        3.0 GB",
 			"1 is busy right now: other (0.5 cores)",
 			"This also closes blf top",
 			"Unsaved work will be lost",
@@ -280,9 +280,12 @@ func TestLayout(t *testing.T) {
 			"esc cancel",
 		}
 		assertBox(t, press(resize(base, 50, 12), keyForceX), want...)
-		assertBox(t, press(resize(base, 50, 13), keyForceX), want...)
-		padded := append(append([]string{""}, want...), "")
-		assertBox(t, press(resize(base, 50, 14), keyForceX), padded...)
+		// From here the blank line between the choices fits, and then the padding.
+		spaced := slices.Insert(slices.Clone(want), 4, "")
+		assertBox(t, press(resize(base, 50, 13), keyForceX), spaced...)
+		assertBox(t, press(resize(base, 50, 14), keyForceX), spaced...)
+		padded := append(append([]string{""}, spaced...), "")
+		assertBox(t, press(resize(base, 50, 15), keyForceX), padded...)
 	})
 
 	t.Run("a narrow row box keeps the folder and every key", func(t *testing.T) {

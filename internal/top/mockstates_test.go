@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -216,6 +217,226 @@ func openLongChain(t *testing.T) Model {
 	return resize(m, 60, 30)
 }
 
+// mockTreeLine is one list line of the tree mock. A line with an arrow is a
+// parent. filled is the cells of the memory bar, and 0 is the half cell.
+type mockTreeLine struct {
+	guide, arrow, name, note, own, memory string
+	filled                                int
+	cores                                 string
+}
+
+// render draws the line with a name column of nameWidth cells. A narrow line has
+// no memory bar.
+func (l mockTreeLine) render(t *testing.T, nameWidth int, narrow, selected bool) string {
+	t.Helper()
+	on := func(color string) lipgloss.Style {
+		if selected {
+			return fg(color).Background(lipgloss.Color(mockSelected))
+		}
+		return fg(color)
+	}
+	fill := func(n int) string {
+		switch {
+		case n == 0:
+			return ""
+		case selected:
+			return lipgloss.NewStyle().Background(lipgloss.Color(mockSelected)).Render(blank(n))
+		}
+		return blank(n)
+	}
+
+	line := fill(4)
+	if selected {
+		line = fill(2) + on(mockLavender).Render("▌ ")
+	}
+	if l.guide != "" {
+		line += on(mockGuide).Render(l.guide)
+	}
+	arrow, parent := l.arrow, l.arrow != ""
+	if !parent {
+		arrow = "  "
+	}
+	line += on(mockSub).Render(arrow) + on(mockText).Bold(parent).Render(l.name)
+	used := ansi.StringWidth(l.guide + arrow + l.name)
+	for _, note := range []struct{ color, text string }{{mockDim, l.note}, {mockSub, l.own}} {
+		if note.text != "" {
+			line += on(note.color).Render("  " + note.text)
+			used += 2 + ansi.StringWidth(note.text)
+		}
+	}
+	line += fill(nameWidth-used) + on(mockText).Bold(true).Render(fmt.Sprintf("%10s", l.memory))
+
+	if !narrow {
+		track := mockSelected
+		if selected {
+			track = mockGuide
+		}
+		filled, bar := l.filled, "━"
+		if filled == 0 {
+			filled, bar = 1, "╸"
+		}
+		line += fill(2) + on(mockLavender).Render(strings.Repeat(bar, filled))
+		if filled < 16 {
+			line += on(track).Render(cells(16 - filled))
+		}
+	}
+
+	color := mockDim
+	if l.cores != "·" {
+		value, err := strconv.ParseFloat(l.cores, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case value >= 0.7:
+			color = mockRed
+		case value >= 0.25:
+			color = mockYellow
+		default:
+			color = mockText
+		}
+	}
+	return line + on(color).Render(fmt.Sprintf("%8s", l.cores)) + fill(2)
+}
+
+// treeList renders the list lines of a tree state.
+func treeList(t *testing.T, nameWidth int, narrow bool, selected int, lines []mockTreeLine) []string {
+	t.Helper()
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = l.render(t, nameWidth, narrow, i == selected)
+	}
+	return out
+}
+
+// treeHead is the part of a tree frame above the list. The header differs between
+// the two widths.
+func treeHead(width int) []string {
+	narrow := width < 80
+	bar := func(color string, filled, size int) string {
+		return span(color, cells(filled)) + span(mockSelected, cells(size-filled))
+	}
+	header := "  " + span(mockSub, "CPU ") + bar(mockBlue, 8, 18) + "  " +
+		boldSpan(mockText, "43% · 5.2 of 12 cores") + "    " + span(mockSub, "Memory ") +
+		bar(mockLavender, 11, 18) + "  " + boldSpan(mockText, "15.2") + span(mockSub, " / 24 GB")
+	nameWidth, barWidth := 54, 18
+	if narrow {
+		header = "  " + span(mockSub, "CPU ") + bar(mockBlue, 4, 9) + "  " + boldSpan(mockText, "43%") +
+			"   " + span(mockSub, "Mem ") + bar(mockLavender, 6, 9) + " " + boldSpan(mockText, "15.2") +
+			span(mockSub, "/24 GB")
+		nameWidth, barWidth = 36, 0
+	}
+	return []string{
+		"",
+		header,
+		"  " + span(mockDim, "swap 342 MB · pressure ") + span(mockGreen, "normal"),
+		"",
+		"  " + span(mockDim, "Grouped") + "   " + fg(mockLavender).Bold(true).Underline(true).Render("Tree") +
+			blank(width-34) + span(mockDim, "sorted by memory") + "  ",
+		"",
+		span(mockDim, "    PROCESS"+blank(nameWidth-7)) + boldSpan(mockLavender, "  MEMORY ▾") +
+			span(mockDim, blank(barWidth)) + span(mockDim, "   CORES") + span(mockDim, "  "),
+	}
+}
+
+// mockHelpLine is the styled help line of a screen of the given width.
+func mockHelpLine(width, gap int, entries ...[2]string) string {
+	base := lipgloss.Color(mockBase)
+	onBase := func(n int) string { return lipgloss.NewStyle().Background(base).Render(blank(n)) }
+	words := fg(mockSub).Background(base)
+	line, used := onBase(1), 1
+	for i, entry := range entries {
+		if i > 0 {
+			line += onBase(gap)
+			used += gap
+		}
+		line += fg(mockLavender).Bold(true).Background(base).Render(entry[0]) + words.Render(" ") + words.Render(entry[1])
+		used += ansi.StringWidth(entry[0] + " " + entry[1])
+	}
+	return line + onBase(width-used)
+}
+
+func wideHelpLine() string {
+	return mockHelpLine(96, 3, [2]string{"↑↓", "move"}, [2]string{"←→", "open"}, [2]string{"x", "quit"},
+		[2]string{"X", "force quit"}, [2]string{"/", "search"}, [2]string{"s", "sort"},
+		[2]string{"tab", "view"}, [2]string{"q", "exit"}, [2]string{"?", "help"})
+}
+
+// assertFrame compares each line of a 30-line frame.
+func assertFrame(t *testing.T, frame string, want []string) {
+	t.Helper()
+	lines := strings.Split(frame, "\n")
+	if len(lines) != 30 || len(want) != 30 {
+		t.Fatalf("lines = %d, want %d, both 30", len(lines), len(want))
+	}
+	for i, line := range lines {
+		if line != want[i] {
+			t.Errorf("line %d:\n got %q\nwant %q", i, line, want[i])
+		}
+	}
+}
+
+// assertQuitBox checks the frame of m: the faded frame of before, and over it a
+// red box with the content, which starts on line top.
+func assertQuitBox(t *testing.T, before, m Model, top int, content []string) {
+	t.Helper()
+	lines := strings.Split(m.View().Content, "\n")
+	under := strings.Split(screenText(before), "\n")
+	if len(lines) != 30 {
+		t.Fatalf("lines = %d, want 30", len(lines))
+	}
+
+	// The box is centred, and its width includes the border.
+	const left, right = 17, 17 + 62
+	bottom := top + len(content) + 1
+	faded := func(text string) string { return fg(mockText).Faint(true).Render(text) }
+	// beside is the part of a list line left of the box.
+	beside := func(i int) string {
+		part := ansi.Truncate(under[i], left, "")
+		return part + blank(left-ansi.StringWidth(part))
+	}
+	boxEnd := func(i int) string {
+		switch i {
+		case top:
+			return "╭" + strings.Repeat("─", 60) + "╮"
+		case bottom:
+			return "╰" + strings.Repeat("─", 60) + "╯"
+		}
+		return "│"
+	}
+	for i, line := range lines {
+		if i < top || i > bottom {
+			if want := faded(under[i]); line != want {
+				t.Errorf("faded list, line %d:\n got %q\nwant %q", i, line, want)
+			}
+			continue
+		}
+		after := faded(ansi.TruncateLeft(under[i], right, ""))
+		if !strings.HasPrefix(line, faded(beside(i))) || !strings.HasSuffix(line, span(mockRed, boxEnd(i))+after) {
+			t.Errorf("faded list beside the box, line %d: %q", i, line)
+		}
+	}
+
+	for _, index := range []int{top, bottom} {
+		if want := boxEnd(index); !strings.Contains(lines[index], faded(beside(index))+span(mockRed, want)) {
+			t.Errorf("red box, line %d: %q, want %q in red", index, lines[index], want)
+		}
+	}
+	for i, text := range content {
+		index := top + 1 + i
+		side := span(mockRed, "│")
+		want := side + blank(3) + text + blank(57-ansi.StringWidth(text)) + side
+		if !strings.Contains(lines[index], want) {
+			t.Errorf("box, line %d:\n got %q\nwant %q", index, lines[index], want)
+		}
+	}
+}
+
+// button is a red button of a confirm box.
+func button(text string) string {
+	return fg(mockBase).Background(lipgloss.Color(mockRed)).Bold(true).Render(text)
+}
+
 // writeFrame keeps the frame after the test, for a comparison with the mock.
 func writeFrame(t *testing.T, name, frame string) {
 	t.Helper()
@@ -308,93 +529,124 @@ func TestMockStates(t *testing.T) {
 		}
 		check("more below", 28, span(mockDim, "    ↓ 1 more"))
 
-		key := func(keys, text string) string {
-			base := lipgloss.Color(mockBase)
-			words := fg(mockSub).Background(base)
-			return fg(mockLavender).Bold(true).Background(base).Render(keys) + words.Render(" ") + words.Render(text)
-		}
-		onBaseBlank := func(n int) string {
-			return lipgloss.NewStyle().Background(lipgloss.Color(mockBase)).Render(blank(n))
-		}
-		help := onBaseBlank(1)
-		for _, entry := range [][2]string{
-			{"↑↓", "move"}, {"←→", "open"}, {"x", "quit"}, {"X", "force quit"}, {"/", "search"},
-			{"s", "sort"}, {"tab", "view"}, {"q", "exit"},
-		} {
-			help += key(entry[0], entry[1]) + onBaseBlank(3)
-		}
-		help += key("?", "help")
-		check("help line", 29, help+onBaseBlank(96-ansi.StringWidth(help)))
+		check("help line", 29, wideHelpLine())
 	})
 
-	for name, build := range map[string]func(*testing.T) Model{
-		"top-tree-closed":       treeMockModel,
-		"top-tree-open":         openBranches,
-		"top-tree-narrow-chain": openLongChain,
-		"top-tree-quit": func(t *testing.T) Model {
-			m, _ := pressKey(openBranches(t), keyX)
-			return m
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			writeFrame(t, name, build(t).View().Content)
+	t.Run("top-tree-closed", func(t *testing.T) {
+		frame := treeMockModel(t).View().Content
+		writeFrame(t, "top-tree-closed", frame)
+
+		want := append(treeHead(96), treeList(t, 54, false, 0, []mockTreeLine{
+			{arrow: "▸ ", name: "kitty", own: "own 382 MB · 0.2 cores", memory: "2.9 GB", filled: 16, cores: "2.8"},
+			{arrow: "▸ ", name: "gx", note: "server", own: "own 253 MB · 0.2 cores", memory: "1.7 GB", filled: 9, cores: "0.2"},
+			{name: "mediaanalysisd", memory: "1.4 GB", filled: 8, cores: "1.7"},
+			{arrow: "▸ ", name: "Spotify", own: "own 165 MB · 0.1 cores", memory: "421 MB", filled: 2, cores: "0.1"},
+			{name: "Safari Web Content", note: "github.com", memory: "412 MB", filled: 2, cores: "0.1"},
+			{name: "Safari Web Content", note: "news.ycombinator.com", memory: "288 MB", filled: 2, cores: "·"},
+			{name: "WindowServer", note: "system", memory: "262 MB", filled: 1, cores: "0.3"},
+			{name: "Safari", memory: "208 MB", filled: 1, cores: "·"},
+			{name: "corespotlightd", memory: "100 MB", filled: 1, cores: "·"},
+			{name: "kernel_task", note: "system", memory: "71 MB", cores: "0.2"},
+			{name: "loginwindow", memory: "54 MB", cores: "·"},
+			{name: "UASharedPasteboard", memory: "40 MB", cores: "·"},
+		})...)
+		// Every row fits, so no line says that more are below.
+		want = append(want, make([]string, 29-len(want))...)
+		assertFrame(t, frame, append(want, wideHelpLine()))
+	})
+
+	t.Run("top-tree-open", func(t *testing.T) {
+		frame := openBranches(t).View().Content
+		writeFrame(t, "top-tree-open", frame)
+
+		want := append(treeHead(96), treeList(t, 54, false, 2, []mockTreeLine{
+			{arrow: "▾ ", name: "kitty", own: "own 382 MB · 0.2 cores", memory: "2.9 GB", filled: 16, cores: "2.8"},
+			{guide: "├  ", arrow: "▾ ", name: "fish", note: "~/dev/blf", own: "own 14 MB", memory: "2.0 GB", filled: 11, cores: "2.5"},
+			{guide: "│  └  ", arrow: "▾ ", name: "claude", note: "fix login test", own: "own 647 MB · 0.4 cores", memory: "1.9 GB", filled: 11, cores: "2.5"},
+			{guide: "│     ├  ", arrow: "▸ ", name: "zsh", note: "-c go test ./...", own: "own 6 MB", memory: "846 MB", filled: 5, cores: "2.0"},
+			{guide: "│     ├  ", name: "vite", note: "vite", memory: "310 MB", filled: 2, cores: "0.1"},
+			{guide: "│     └  ", name: "gopls", note: "mcp", memory: "180 MB", filled: 1, cores: "·"},
+			{guide: "├  ", arrow: "▸ ", name: "fish", note: "~/dev/gx", own: "own 12 MB", memory: "471 MB", filled: 3, cores: "0.1"},
+			{guide: "└  ", arrow: "▸ ", name: "fish", note: "~/notes", own: "own 11 MB", memory: "107 MB", filled: 1, cores: "·"},
+			{arrow: "▾ ", name: "gx", note: "server", own: "own 253 MB · 0.2 cores", memory: "1.7 GB", filled: 9, cores: "0.2"},
+			{guide: "├  ", name: "claude", note: "gx queue", memory: "437 MB", filled: 2, cores: "·"},
+			{guide: "├  ", name: "claude", note: "resume 0f721e1e", memory: "397 MB", filled: 2, cores: "·"},
+			{guide: "├  ", name: "claude", note: "resume d0c6777d", memory: "349 MB", filled: 2, cores: "·"},
+			{guide: "└  ", name: "claude", note: "resume 05fd858f", memory: "319 MB", filled: 2, cores: "·"},
+			{name: "mediaanalysisd", memory: "1.4 GB", filled: 8, cores: "1.7"},
+			{arrow: "▸ ", name: "Spotify", own: "own 165 MB · 0.1 cores", memory: "421 MB", filled: 2, cores: "0.1"},
+			{name: "Safari Web Content", note: "github.com", memory: "412 MB", filled: 2, cores: "0.1"},
+			{name: "Safari Web Content", note: "news.ycombinator.com", memory: "288 MB", filled: 2, cores: "·"},
+			{name: "WindowServer", note: "system", memory: "262 MB", filled: 1, cores: "0.3"},
+			{name: "Safari", memory: "208 MB", filled: 1, cores: "·"},
+			{name: "corespotlightd", memory: "100 MB", filled: 1, cores: "·"},
+			{name: "kernel_task", note: "system", memory: "71 MB", cores: "0.2"},
+		})...)
+		assertFrame(t, frame, append(want, span(mockDim, "    ↓ 2 more"), wideHelpLine()))
+	})
+
+	t.Run("top-tree-narrow-chain", func(t *testing.T) {
+		frame := openLongChain(t).View().Content
+		writeFrame(t, "top-tree-narrow-chain", frame)
+
+		want := append(treeHead(60), treeList(t, 36, true, 2, []mockTreeLine{
+			{arrow: "▾ ", name: "kitty", memory: "2.9 GB", cores: "2.8"},
+			{guide: "├ ", arrow: "▾ ", name: "fish", note: "~/dev/blf", memory: "2.0 GB", cores: "2.5"},
+			{guide: "│ └ ", arrow: "▾ ", name: "claude", own: "own 647 MB · 0.4 cores", memory: "1.9 GB", cores: "2.5"},
+			{guide: "│   ├ ", arrow: "▾ ", name: "zsh", note: "-c go test ./...", memory: "846 MB", cores: "2.0"},
+			{guide: "│   │ └ ", arrow: "▾ ", name: "go", note: "test ./...", memory: "840 MB", cores: "2.0"},
+			{guide: "│   │   ├ ", name: "compile", note: "internal/top", memory: "340 MB", cores: "0.9"},
+			{guide: "│   │   └ ", name: "compile", note: "internal/launc…", memory: "290 MB", cores: "0.8"},
+			{guide: "│   ├ ", name: "vite", note: "vite", memory: "310 MB", cores: "0.1"},
+			{guide: "│   └ ", name: "gopls", note: "mcp", memory: "180 MB", cores: "·"},
+			{guide: "├ ", arrow: "▸ ", name: "fish", note: "~/dev/gx", memory: "471 MB", cores: "0.1"},
+			{guide: "└ ", arrow: "▸ ", name: "fish", note: "~/notes", memory: "107 MB", cores: "·"},
+			{arrow: "▸ ", name: "gx", note: "server", memory: "1.7 GB", cores: "0.2"},
+			{name: "mediaanalysisd", memory: "1.4 GB", cores: "1.7"},
+			{arrow: "▸ ", name: "Spotify", memory: "421 MB", cores: "0.1"},
+			{name: "Safari Web Content", note: "github.com", memory: "412 MB", cores: "0.1"},
+			{name: "Safari Web Content", note: "news.ycombina…", memory: "288 MB", cores: "·"},
+			{name: "WindowServer", note: "system", memory: "262 MB", cores: "0.3"},
+			{name: "Safari", memory: "208 MB", cores: "·"},
+			{name: "corespotlightd", memory: "100 MB", cores: "·"},
+			{name: "kernel_task", note: "system", memory: "71 MB", cores: "0.2"},
+			{name: "loginwindow", memory: "54 MB", cores: "·"},
+			{name: "UASharedPasteboard", memory: "40 MB", cores: "·"},
+		})...)
+		assertFrame(t, frame, append(want, mockHelpLine(60, 2, [2]string{"↑↓", "move"}, [2]string{"←→", "open"},
+			[2]string{"x", "quit"}, [2]string{"X", "force quit"}, [2]string{"/", "search"}, [2]string{"?", "help"})))
+	})
+
+	t.Run("top-tree-quit", func(t *testing.T) {
+		before := openBranches(t)
+		m, _ := pressKey(before, keyX)
+		writeFrame(t, "top-tree-quit", m.View().Content)
+
+		choice := func(key, label, memory string) string {
+			return button(" "+key+" ") + span(mockText, fmt.Sprintf("%-25s", "  "+label)) +
+				span(mockSub, fmt.Sprintf("%8s", memory))
+		}
+		assertQuitBox(t, before, m, 9, []string{
+			"",
+			span(mockText, "Quit ") + boldSpan(mockPeach, "claude  fix login test") + span(mockText, "?"),
+			"",
+			choice("y", "only this process", "647 MB"),
+			"",
+			choice("a", "it and 6 under it", "1.9 GB"),
+			span(mockYellow, "4 are busy right now: internal/top (0.9 cores)"),
+			"",
+			boldSpan(mockLavender, "f") + span(mockSub, " force quit") + "   " +
+				boldSpan(mockLavender, "esc") + span(mockSub, " cancel"),
+			"",
 		})
-	}
+	})
 
 	t.Run("top-grouped-quit", func(t *testing.T) {
 		before := groupedModel(t)
 		m, _ := pressKey(before, keyX)
-		frame := m.View().Content
-		writeFrame(t, "top-grouped-quit", frame)
-		lines := strings.Split(frame, "\n")
-		under := strings.Split(screenText(before), "\n")
-		if len(lines) != 30 {
-			t.Fatalf("lines = %d, want 30", len(lines))
-		}
+		writeFrame(t, "top-grouped-quit", m.View().Content)
 
-		// The box is centred, and its width includes the border.
-		const top, bottom, left, right = 10, 19, 17, 17 + 62
-		faded := func(text string) string { return fg(mockText).Faint(true).Render(text) }
-		// beside is the part of a list line left of the box.
-		beside := func(i int) string {
-			part := ansi.Truncate(under[i], left, "")
-			return part + blank(left-ansi.StringWidth(part))
-		}
-		boxEnd := func(i int) string {
-			switch i {
-			case top:
-				return "╭" + strings.Repeat("─", 60) + "╮"
-			case bottom:
-				return "╰" + strings.Repeat("─", 60) + "╯"
-			}
-			return "│"
-		}
-		for i, line := range lines {
-			if i < top || i > bottom {
-				if want := faded(under[i]); line != want {
-					t.Errorf("faded list, line %d:\n got %q\nwant %q", i, line, want)
-				}
-				continue
-			}
-			after := faded(ansi.TruncateLeft(under[i], right, ""))
-			if !strings.HasPrefix(line, faded(beside(i))) || !strings.HasSuffix(line, span(mockRed, boxEnd(i))+after) {
-				t.Errorf("faded list beside the box, line %d: %q", i, line)
-			}
-		}
-
-		border := func(index int, want string) {
-			t.Helper()
-			if !strings.Contains(lines[index], faded(beside(index))+span(mockRed, want)) {
-				t.Errorf("red box, line %d: %q, want %q in red", index, lines[index], want)
-			}
-		}
-		border(top, boxEnd(top))
-		border(bottom, boxEnd(bottom))
-
-		button := func(text string) string {
-			return fg(mockBase).Background(lipgloss.Color(mockRed)).Bold(true).Render(text)
-		}
-		for i, content := range []string{
+		assertQuitBox(t, before, m, 10, []string{
 			"",
 			span(mockText, "Quit all of ") + boldSpan(mockPeach, "claude") + span(mockText, "?"),
 			"",
@@ -404,13 +656,6 @@ func TestMockStates(t *testing.T) {
 			button(" y  quit all ") + "   " + boldSpan(mockLavender, "f") + span(mockSub, " force quit") + "   " +
 				boldSpan(mockLavender, "esc") + span(mockSub, " cancel"),
 			"",
-		} {
-			index := top + 1 + i
-			side := span(mockRed, "│")
-			want := side + blank(3) + content + blank(57-ansi.StringWidth(content)) + side
-			if !strings.Contains(lines[index], want) {
-				t.Errorf("box, line %d:\n got %q\nwant %q", index, lines[index], want)
-			}
-		}
+		})
 	})
 }
