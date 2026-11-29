@@ -435,7 +435,7 @@ func TestTree(t *testing.T) {
 			{82, "▸ longprogramname  own 10 MB · 0.4 cores"},
 			{81, "▸ longprogramname  /some/wo…  own 10 MB"},
 			{52, "▸ longprogramname  own 10 MB"},
-			{50, "▸ longprogramn…  own 10 MB"},
+			{50, "▸ longprogramname"},
 		}
 		for _, test := range tests {
 			m := resize(treeModelWithCPU(t, cores, procs...), test.width, 40)

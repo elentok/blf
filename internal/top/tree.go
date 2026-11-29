@@ -169,6 +169,10 @@ func (m Model) treeLines() []listItem {
 		return slices.DeleteFunc(slices.Clone(nodes), func(n *treeNode) bool { return !shown[n] })
 	}
 	var lines []listItem
+	gap := "  "
+	if isNarrow(m.width) {
+		gap = " "
+	}
 	// indent is what the guides of the lines below a node start with.
 	var add func(node *treeNode, guide, indent string)
 	add = func(node *treeNode, guide, indent string) {
@@ -179,9 +183,9 @@ func (m Model) treeLines() []listItem {
 			return
 		}
 		for i, child := range children {
-			branch, below := "├  ", "│  "
+			branch, below := "├"+gap, "│"+gap
 			if i == len(children)-1 {
-				branch, below = "└  ", "   "
+				branch, below = "└"+gap, " "+gap
 			}
 			add(child, indent+branch, indent+below)
 		}
@@ -326,8 +330,8 @@ func (m *Model) openTreeKey(key string, lines []listItem, index int) {
 
 // treeLabel fills the name column of a tree line: guide, arrow, name, grey note
 // and own note. The grey note gives way first, then the cores of the own note,
-// then the name. A quit mark takes the place of the grey note, and the own note
-// gives way to it.
+// then the name, or on a narrow screen the whole own note before the name. A
+// quit mark takes the place of the grey note, and the own note gives way to it.
 func (w *lineWriter) treeLabel(line listItem, width int) {
 	node := line.node
 	arrow, style := "  ", textStyle
@@ -351,14 +355,22 @@ func (w *lineWriter) treeLabel(line listItem, width int) {
 		kept += "  " + note
 	}
 	own, short := node.ownNotes()
+	if w.narrow && !w.selected {
+		own, short = "", ""
+	}
 	if ansi.StringWidth(kept+own) > room {
 		own = short
 	}
+	tight := (w.narrow || w.mark != noMark) && ansi.StringWidth(kept+own) > room
 	// An own note that leaves no letter of the name is of no use.
-	if room-ansi.StringWidth(own) < 2 || w.mark != noMark && ansi.StringWidth(kept+own) > room {
+	if own != "" && (tight || room-ansi.StringWidth(own) < 2) {
 		own = ""
+		// The grey note goes before the own note, so it does not take its room.
+		if w.mark == noMark {
+			note = ""
+		}
 	}
-	name := ansi.Truncate(node.name, room-ansi.StringWidth(own), "…")
+	name := ansi.Truncate(node.name, room-ansi.StringWidth(own)-w.mark.reserved(), "…")
 	note = cutNote(note, room-ansi.StringWidth(name+own))
 
 	w.add(guideStyle, guide)

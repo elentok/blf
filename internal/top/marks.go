@@ -171,6 +171,16 @@ func (m Model) worstMark(counts func(quitMark) bool) markKind {
 	return kind
 }
 
+// reserved is the room a name has to leave for the mark. Only "still running"
+// is worth cutting a name for.
+func (k markKind) reserved() int {
+	if k != stillRunningMark {
+		return 0
+	}
+	note, _ := k.replace("")
+	return lipgloss.Width("  " + note)
+}
+
 // replace is the note of a line and its style: the mark, if the line has one.
 func (k markKind) replace(note string) (string, lipgloss.Style) {
 	switch k {

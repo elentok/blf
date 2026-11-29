@@ -42,6 +42,13 @@ func lineWith(t *testing.T, m Model, text string) string {
 	return ""
 }
 
+// lineName is the name column, at any width, of the first line that has the text.
+func lineName(t *testing.T, m Model, text string) string {
+	t.Helper()
+	line := []rune(lineWith(t, m, text))
+	return strings.TrimRight(string(line[4:4+nameWidth(m.width)]), " ")
+}
+
 func TestLayout(t *testing.T) {
 	t.Run("narrow header", func(t *testing.T) {
 		want := "  CPU " + cells(9) + "  …   Mem " + cells(9) + " 15.2/24 GB"
@@ -188,6 +195,69 @@ func TestLayout(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("tree indent is 2 under 80", func(t *testing.T) {
+		for width, want := range map[int][]string{
+			79: {"▾ fish", "└ ▾ zsh", "  └ ▾ go", "    ├   compile", "    └   compile"},
+			80: openChain,
+		} {
+			m := press(treeModel(t, width, chain()...), keyRight, keyEnd, keyRight, keyEnd)
+			var got []string
+			for _, line := range body(screenLines(m))[listStart:] {
+				got = append(got, strings.TrimRight(string([]rune(line)[4:4+nameWidth(width)]), " "))
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("width %d: names = %q, want %q", width, got, want)
+			}
+		}
+	})
+
+	t.Run("narrow tree shows the own note on the selected line only", func(t *testing.T) {
+		m := press(treeModel(t, 79, chain()...), keyRight)
+		assertNames(t, m, "▾ fish  own 10 MB", "└ ▾ zsh", "  └ ▸ go")
+		assertNames(t, press(m, keyDown), "▾ fish", "└ ▾ zsh  own 20 MB", "  └ ▸ go")
+	})
+
+	t.Run("narrow tree line cuts the grey note first", func(t *testing.T) {
+		shell := mine(10, "/opt/bin/longprogramname")
+		shell.Cwd = "/some/working/folder"
+		procs := []Process{child(shell, 1, 10*mb), child(mine(11, "/opt/bin/kid"), 10, 10*mb)}
+		base := treeModelWithCPU(t, map[int]float64{10: 0.4}, procs...)
+		for width, want := range map[int]string{
+			70: "▸ longprogramname  /so…  own 10 MB · 0.4 cores",
+			63: "▸ longprogramname  /some/wo…  own 10 MB",
+			52: "▸ longprogramname  own 10 MB",
+			50: "▸ longprogramname",
+		} {
+			if got := lineName(t, resize(base, width, 40), "longpro"); got != want {
+				t.Errorf("width %d: %q, want %q", width, got, want)
+			}
+		}
+	})
+
+	t.Run("still running outlasts the name on a narrow screen", func(t *testing.T) {
+		program := func(pid int) Proc { return mine(pid, "/opt/bin/"+longName) }
+		stillRunning := func(m Model, procs []Process) Model {
+			return readAfter(t, quitTree(m, keyX, keyY), stillRunningAfter, procs...)
+		}
+
+		single := []Process{child(program(10), 1, mb)}
+		m := stillRunning(press(treeModel(t, 50, single...), keyTab), single)
+		if got, want := lineName(t, m, "a-pr"), "  a-progra…  still running"; got != want {
+			t.Errorf("grouped row: %q, want %q", got, want)
+		}
+
+		pair := []Process{child(program(10), 1, 2*mb), child(program(11), 10, mb)}
+		m = press(stillRunning(press(treeModel(t, 50, pair...), keyTab), pair), keyRight)
+		if got, want := lineName(t, m, "└ "), "    └ a-pr…  still running"; got != want {
+			t.Errorf("process line: %q, want %q", got, want)
+		}
+
+		m = stillRunning(treeModel(t, 50, pair...), pair)
+		if got, want := lineName(t, m, "a-pr"), "▸ a-progra…  still running"; got != want {
+			t.Errorf("tree line: %q, want %q", got, want)
+		}
+	})
 
 	t.Run("help line drops entries from the end", func(t *testing.T) {
 		all := []string{"↑↓ move", "←→ open", "x quit", "X force quit", "/ search", "s sort", "tab view", "q exit", "? help"}

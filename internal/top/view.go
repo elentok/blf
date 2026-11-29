@@ -268,7 +268,7 @@ func (w *lineWriter) writeLine(line listItem, level openLevel, width int, bigges
 				arrow = "▾ "
 			}
 		}
-		name := ansi.Truncate(line.row.Name, max(0, width-lipgloss.Width(arrow+count)), "…")
+		name := ansi.Truncate(line.row.Name, max(0, width-lipgloss.Width(arrow+count)-w.mark.reserved()), "…")
 		w.add(subStyle, arrow)
 		w.add(boldStyle, name)
 		w.add(dimStyle, count)
@@ -321,7 +321,7 @@ func cutNote(note string, room int) string {
 }
 
 // label writes a line below an open row, filling the name column. A long text
-// gives way to its note, but never beyond its first part.
+// gives way to its note, but beyond its first part only for a still running mark.
 func (w *lineWriter) label(last bool, style lipgloss.Style, text, note string, width int) {
 	guide := "├ "
 	if last {
@@ -335,6 +335,9 @@ func (w *lineWriter) label(last bool, style lipgloss.Style, text, note string, w
 	textRoom := room
 	if note != "" {
 		textRoom = max(room-lipgloss.Width("  "+note), min(room, lipgloss.Width(first)))
+	}
+	if reserved := w.mark.reserved(); reserved > 0 {
+		textRoom = room - reserved
 	}
 	text = ansi.Truncate(text, textRoom, "…")
 	note = cutNote(note, room-lipgloss.Width(text))
