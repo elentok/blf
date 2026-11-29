@@ -51,7 +51,7 @@ func (m *Model) typeKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *Model) paste(text string) {
-	if m.search.typing {
+	if m.search.typing && !m.tooSmall() {
 		m.setSearch(m.search.text + printable(strings.TrimRight(text, "\r\n")))
 	}
 }

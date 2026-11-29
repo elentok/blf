@@ -7,7 +7,10 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-const headerBarWidth = 18
+const (
+	headerBarWidth       = 18
+	narrowHeaderBarWidth = 9
+)
 
 const (
 	bytesPerMB = 1 << 20
@@ -15,14 +18,22 @@ const (
 )
 
 // header returns the bars line and the swap and pressure line. busy is the busy
-// fraction of the whole Mac, nil if unknown. Only the wide layout exists, so the
-// screen width is not used yet.
-func header(t Totals, busy *float64, _ int) []string {
-	cpuBar, cpuLabel := headerCPU(t, busy)
-	memoryBar, used, total := headerMemory(t)
-	bars := "  " + subStyle.Render("CPU ") + cpuBar + "  " + boldStyle.Render(cpuLabel) +
-		"    " + subStyle.Render("Memory ") + memoryBar + "  " + boldStyle.Render(used) +
-		subStyle.Render(" / "+total+" GB")
+// fraction of the whole Mac, nil if unknown.
+func header(t Totals, busy *float64, width int) []string {
+	cpuFraction, cpuStyle, cpuLabel := headerCPU(t, busy, isNarrow(width))
+	memoryFraction, memoryStyle, used, total := headerMemory(t)
+	cells := headerBarWidth
+	cpuGap, between, memoryName, memoryGap, slash := "  ", "    ", "Memory ", "  ", " / "
+	if isNarrow(width) {
+		cells = narrowHeaderBarWidth
+		between, memoryName, memoryGap, slash = "   ", "Mem ", " ", "/"
+	}
+	// The bars give way when the labels leave them too little room.
+	text := "  CPU " + cpuGap + cpuLabel + between + memoryName + memoryGap + used + slash + total + " GB"
+	cells = max(0, min(cells, (width-lipgloss.Width(text))/2))
+	bars := "  " + subStyle.Render("CPU ") + bar(cpuFraction, cells, cpuStyle) + cpuGap + boldStyle.Render(cpuLabel) +
+		between + subStyle.Render(memoryName) + bar(memoryFraction, cells, memoryStyle) + memoryGap +
+		boldStyle.Render(used) + subStyle.Render(slash+total+" GB")
 
 	swap := "?"
 	if t.Swap != nil {
@@ -34,16 +45,16 @@ func header(t Totals, busy *float64, _ int) []string {
 	return []string{bars, status}
 }
 
-func headerCPU(t Totals, busy *float64) (barText, label string) {
+func headerCPU(t Totals, busy *float64, narrow bool) (fraction float64, style lipgloss.Style, label string) {
 	if busy == nil {
 		label = "…" // there is no second sample yet
 		if t.CPU == nil {
 			label = "?"
 		}
-		return bar(0, headerBarWidth, blueStyle), label
+		return 0, blueStyle, label
 	}
 	percent := int(math.Round(*busy * 100))
-	style := blueStyle
+	style = blueStyle
 	switch {
 	case percent >= 85:
 		style = redStyle
@@ -51,10 +62,13 @@ func headerCPU(t Totals, busy *float64) (barText, label string) {
 		style = yellowStyle
 	}
 	label = fmt.Sprintf("%d%% · %.1f of %d cores", percent, *busy*float64(t.Cores), t.Cores)
-	return bar(*busy, headerBarWidth, style), label
+	if narrow {
+		label = fmt.Sprintf("%d%%", percent)
+	}
+	return *busy, style, label
 }
 
-func headerMemory(t Totals) (barText, used, total string) {
+func headerMemory(t Totals) (fraction float64, style lipgloss.Style, used, total string) {
 	used, total = "?", "?"
 	if t.MemoryUsed != nil {
 		used = fmt.Sprintf("%.1f", float64(*t.MemoryUsed)/bytesPerGB)
@@ -63,11 +77,10 @@ func headerMemory(t Totals) (barText, used, total string) {
 		total = fmt.Sprintf("%.0f", float64(*t.MemoryTotal)/bytesPerGB)
 	}
 
-	fraction := 0.0
 	if t.MemoryUsed != nil && t.MemoryTotal != nil && *t.MemoryTotal > 0 {
 		fraction = float64(*t.MemoryUsed) / float64(*t.MemoryTotal)
 	}
-	style := lavenderStyle
+	style = lavenderStyle
 	if t.Pressure != nil {
 		switch *t.Pressure {
 		case pressureWarning:
@@ -76,7 +89,7 @@ func headerMemory(t Totals) (barText, used, total string) {
 			style = redStyle
 		}
 	}
-	return bar(fraction, headerBarWidth, style), used, total
+	return fraction, style, used, total
 }
 
 func pressureWord(p *Pressure) (string, lipgloss.Style) {

@@ -238,6 +238,13 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	if key == "ctrl+c" {
 		return tea.Quit
 	}
+	// Nothing hidden may be confirmed, or changed in any other way.
+	if m.tooSmall() {
+		if key == "q" {
+			return tea.Quit
+		}
+		return nil
+	}
 	// A note that waits behind a typed search is not cleared by its keys.
 	if m.search.typing {
 		return m.typeKey(msg)

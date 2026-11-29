@@ -18,6 +18,23 @@ const (
 	linesBelowList = 1  // the help line or the bottom note
 )
 
+// Screen sizes below which the layout gives something up.
+const (
+	narrowBelow    = 80 // columns: no owner notes and no row memory bar
+	rowGapsBelow   = 30 // lines: no blank lines between app rows
+	spacersBelow   = 16 // lines: no swap line and no blank lines
+	minWidth       = 50
+	minHeight      = 12
+	tooSmallNotice = "terminal too small"
+)
+
+func isNarrow(width int) bool { return width < narrowBelow }
+
+// tooSmall is false before the first window size.
+func (m Model) tooSmall() bool {
+	return m.width > 0 && (m.width < minWidth || m.height < minHeight)
+}
+
 // Cores from which a number is colored, and below which it is only a dot.
 const (
 	idleCores   = 0.05
@@ -35,6 +52,9 @@ func (m Model) View() tea.View {
 // render puts the bottom line on the last screen line. Before the first read
 // only a note, a typed search or the help box shows anything.
 func (m Model) render() string {
+	if m.tooSmall() {
+		return ansi.Truncate(tooSmallNotice, m.width, "…")
+	}
 	lines := m.screen()
 	if m.height > 0 && (m.loaded || m.note != "" || m.search.typing || m.help) {
 		above := m.height - 1
@@ -76,9 +96,12 @@ func (m Model) screen() []string {
 
 // aboveList are the screen lines before the list.
 func (m Model) aboveList() []string {
-	lines := []string{""}
-	lines = append(lines, header(m.totals, m.busy, m.width)...)
-	return append(lines, "", viewLine(m.width, m.order, m.tree), "", columnHeading(m.width, m.order, m.tree))
+	head := header(m.totals, m.busy, m.width)
+	view, heading := viewLine(m.width, m.order, m.tree), columnHeading(m.width, m.order, m.tree)
+	if m.height < spacersBelow {
+		return []string{head[0], view, heading}
+	}
+	return []string{"", head[0], head[1], "", view, "", heading}
 }
 
 // listHeight is how many screen lines the list gets below the given number.
@@ -87,6 +110,10 @@ func (m Model) listHeight(above int) int { return max(0, m.height-above-linesBel
 // scroll keeps the scroll position, so that the list moves only when the
 // selection would leave it.
 func (m *Model) scroll() {
+	// The position has to survive until the terminal is big enough again.
+	if m.tooSmall() {
+		return
+	}
 	list, selected := m.list()
 	m.top = scrollTop(m.top, selected, len(list), m.listHeight(len(m.aboveList())))
 }
@@ -141,13 +168,23 @@ func columnHeading(width int, order sortOrder, tree bool) string {
 	}
 	return dimStyle.Render(fmt.Sprintf("    %-*s", nameWidth(width), names)) +
 		column("MEMORY", memoryWidth, order == byMemory) +
-		dimStyle.Render(strings.Repeat(" ", 2+rowBarWidth)) +
+		dimStyle.Render(strings.Repeat(" ", barColumns(width))) +
 		column("CORES", coresWidth, order == byCPU) +
 		dimStyle.Render("  ")
 }
 
 // nameWidth is the name column, which takes the spare width.
-func nameWidth(width int) int { return max(0, width-otherColumns) }
+func nameWidth(width int) int {
+	return max(0, width-otherColumns+2+rowBarWidth-barColumns(width))
+}
+
+// barColumns is the width of the row memory bar with the gap before it.
+func barColumns(width int) int {
+	if isNarrow(width) {
+		return 0
+	}
+	return 2 + rowBarWidth
+}
 
 // list returns the screen lines of the list, with a blank line between rows, and
 // which of them is selected.
@@ -170,10 +207,10 @@ func (m Model) list() (out []string, selectedLine int) {
 	}
 
 	for i, line := range lines {
-		if line.kind == rowLine && i > 0 {
+		if line.kind == rowLine && i > 0 && m.height >= rowGapsBelow {
 			out = append(out, "")
 		}
-		w := lineWriter{selected: i == selected, mark: m.markOf(line)}
+		w := lineWriter{selected: i == selected, narrow: isNarrow(m.width), mark: m.markOf(line)}
 		if w.selected {
 			selectedLine = len(out)
 		}
@@ -194,7 +231,7 @@ func (m Model) list() (out []string, selectedLine int) {
 // background itself, because each styled part ends with a reset.
 type lineWriter struct {
 	strings.Builder
-	selected              bool
+	selected, narrow      bool
 	boldMemory, boldCores bool     // app rows and tree lines only
 	mark                  markKind // replaces the note of the line
 }
@@ -239,6 +276,9 @@ func (w *lineWriter) writeLine(line listItem, level openLevel, width int, bigges
 		if level != closedRow {
 			note = line.row.OpenNote
 		}
+		if w.narrow {
+			note = ""
+		}
 		used := lipgloss.Width(arrow + name + count)
 		note, noteStyle := w.mark.replace(note)
 		note = cutNote(note, width-used)
@@ -246,7 +286,11 @@ func (w *lineWriter) writeLine(line listItem, level openLevel, width int, bigges
 		w.space(width - used - lipgloss.Width(note))
 		w.numbers(textStyle, lavenderStyle, line.row.Memory, biggest, line.row.Cores, line.row.CPUKnown)
 	case processLine:
-		w.label(line.last, subStyle, processText(line.row, line.proc, home), line.proc.Note, width)
+		note := line.proc.Note
+		if w.narrow {
+			note = ""
+		}
+		w.label(line.last, subStyle, processText(line.row, line.proc, home), note, width)
 		w.numbers(subStyle, processBarStyle, line.proc.Memory, biggest, line.proc.Cores, line.proc.CPUKnown)
 	case hiddenLine:
 		var memory uint64
@@ -254,7 +298,11 @@ func (w *lineWriter) writeLine(line listItem, level openLevel, width int, bigges
 			memory += p.Memory
 		}
 		w.label(line.last, dimStyle, fmt.Sprintf("%d more · %s", len(line.hidden), formatMemory(memory)), "", width)
-		w.space(memoryWidth + 2 + rowBarWidth + coresWidth)
+		barSpace := 2 + rowBarWidth
+		if w.narrow {
+			barSpace = 0
+		}
+		w.space(memoryWidth + barSpace + coresWidth)
 	case treeLine:
 		node := line.node
 		w.treeLabel(line, width)
@@ -300,16 +348,18 @@ func (w *lineWriter) label(last bool, style lipgloss.Style, text, note string, w
 // numbers writes the memory, memory bar and cores columns.
 func (w *lineWriter) numbers(memoryStyle, barStyle lipgloss.Style, memory, biggest uint64, cores float64, known bool) {
 	w.add(memoryStyle.Bold(w.boldMemory), fmt.Sprintf("%*s", memoryWidth, formatMemory(memory)))
-	w.space(2)
-	fraction := 0.0
-	if biggest > 0 {
-		fraction = float64(memory) / float64(biggest)
+	if !w.narrow {
+		w.space(2)
+		fraction := 0.0
+		if biggest > 0 {
+			fraction = float64(memory) / float64(biggest)
+		}
+		track := trackStyle
+		if w.selected {
+			track = selectedTrackStyle
+		}
+		w.WriteString(drawBar(fraction, rowBarWidth, w.on(barStyle), w.on(track)))
 	}
-	track := trackStyle
-	if w.selected {
-		track = selectedTrackStyle
-	}
-	w.WriteString(drawBar(fraction, rowBarWidth, w.on(barStyle), w.on(track)))
 	style, text := coresCell(cores, known)
 	// fmt pads by runes, which is right for the dot and the ellipsis.
 	w.add(style.Bold(w.boldCores), fmt.Sprintf("%*s", coresWidth, text))

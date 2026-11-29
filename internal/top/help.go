@@ -55,12 +55,26 @@ func (m Model) bottomLine() string {
 		kept := ansi.Truncate(m.search.text, max(0, room-lipgloss.Width(clear)), "…")
 		return fullWidth(prompt+onBase(textStyle).Render(kept)+clear, m.width)
 	}
-	entries := make([]string, len(helpLineKeys))
-	for i, entry := range helpLineKeys {
-		entries[i] = key.Render(entry.keys) + text.Render(" ") + text.Render(entry.text)
+	render := func(entry keyEntry) string {
+		return key.Render(entry.keys) + text.Render(" ") + text.Render(entry.text)
 	}
-	gap := onBase(plainStyle)
-	return fullWidth(gap.Render(" ")+strings.Join(entries, gap.Render("   ")), m.width)
+	gap := "   "
+	if isNarrow(m.width) {
+		gap = "  "
+	}
+	gap = onBase(plainStyle).Render(gap)
+	// The last entry, help, always shows. The others fit in from the front.
+	last := render(helpLineKeys[len(helpLineKeys)-1])
+	room = m.width - 1 - lipgloss.Width(last)
+	line := onBase(plainStyle).Render(" ")
+	for _, entry := range helpLineKeys[:len(helpLineKeys)-1] {
+		part := render(entry) + gap
+		if room -= lipgloss.Width(part); room < 0 {
+			break
+		}
+		line += part
+	}
+	return fullWidth(line+last, m.width)
 }
 
 // onBase gives a part of the bottom line its background, which each part needs

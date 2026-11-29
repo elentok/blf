@@ -744,19 +744,19 @@ func TestGroupingScreenOrder(t *testing.T) {
 }
 
 func TestGroupingScreenCutToHeight(t *testing.T) {
-	m, _ := newTestModel(96, 11, fakeRead{snap: Snapshot{Processes: []Process{
-		listProc(mine(1, "/opt/bin/one"), 300*mb, 0),
-		listProc(mine(2, "/opt/bin/two"), 200*mb, 0),
-		listProc(mine(3, "/opt/bin/three"), 100*mb, 0),
-	}}})
+	var procs []Process
+	for i := range 10 {
+		procs = append(procs, listProc(mine(i+1, fmt.Sprintf("/opt/bin/p%d", i)), 100*mb, 0))
+	}
+	m, _ := newTestModel(96, 16, fakeRead{snap: Snapshot{Processes: procs}})
 	m = deliverRead(t, m)
 
-	// The eleventh line is left for the help line.
-	assertList(t, m,
-		listLine("▌ ", "  one", "300 MB", 16, "…"),
-		"",
-		"    ↓ 2 more",
-	)
+	// The sixteenth line is left for the help line.
+	want := []string{listLine("▌ ", "  p0", "100 MB", 16, "…")}
+	for i := 1; i < 7; i++ {
+		want = append(want, listLine("  ", fmt.Sprintf("  p%d", i), "100 MB", 16, "…"))
+	}
+	assertList(t, m, append(want, "    ↓ 3 more")...)
 }
 
 func TestGroupingScreenProcessLines(t *testing.T) {

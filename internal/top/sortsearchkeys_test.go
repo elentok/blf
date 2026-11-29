@@ -782,26 +782,38 @@ func TestSortSearchKeys(t *testing.T) {
 
 	t.Run("a short screen scrolls to the selection", func(t *testing.T) {
 		var procs []Process
-		for i := 1; i <= 6; i++ {
-			procs = append(procs, program(i, fmt.Sprintf("p%d", i), uint64(10-i)*100*mb))
+		for i := 1; i <= 10; i++ {
+			procs = append(procs, program(i, fmt.Sprintf("p%d", i), uint64(20-i)*100*mb))
 		}
-		// 14 lines leave six for the list, between the heading and the last line.
-		m, _ := reads(t, 14, processes(procs...))
+		// 16 lines leave eight for the list, between the heading and the last line.
+		m, _ := reads(t, 16, processes(procs...))
+		// listed is the rows from first to last, with one of them selected.
+		listed := func(first, last, selected int, more ...string) []string {
+			var lines []string
+			for i := first; i <= last; i++ {
+				mark := "   "
+				if i == selected {
+					mark = ">  "
+				}
+				lines = append(lines, fmt.Sprintf("%sp%d", mark, i))
+			}
+			return append(lines, more...)
+		}
 		for _, step := range []struct {
 			keys []tea.KeyPressMsg
 			want []string
 		}{
-			{nil, []string{">  p1", "   p2", "   p3", " ↓ 3 more"}},
-			{[]tea.KeyPressMsg{keyJ, keyJ}, []string{"   p1", "   p2", ">  p3", " ↓ 3 more"}},
-			{[]tea.KeyPressMsg{keyJ}, []string{"   p2", "   p3", ">  p4", " ↓ 2 more"}},
-			{[]tea.KeyPressMsg{keyEnd}, []string{"   p4", "   p5", ">  p6"}},
-			{[]tea.KeyPressMsg{keyK, keyK}, []string{">  p4", "   p5", "   p6"}},
-			{[]tea.KeyPressMsg{keyK}, []string{">  p3", "   p4", "   p5", " ↓ 1 more"}},
-			{[]tea.KeyPressMsg{keyG}, []string{">  p1", "   p2", "   p3", " ↓ 3 more"}},
+			{nil, listed(1, 7, 1, " ↓ 3 more")},
+			{[]tea.KeyPressMsg{keyJ, keyJ, keyJ, keyJ, keyJ, keyJ}, listed(1, 7, 7, " ↓ 3 more")},
+			{[]tea.KeyPressMsg{keyJ}, listed(2, 8, 8, " ↓ 2 more")},
+			{[]tea.KeyPressMsg{keyEnd}, listed(3, 10, 10)},
+			{[]tea.KeyPressMsg{keyK, keyK, keyK, keyK, keyK, keyK, keyK}, listed(3, 10, 3)},
+			{[]tea.KeyPressMsg{keyK}, listed(2, 8, 2, " ↓ 2 more")},
+			{[]tea.KeyPressMsg{keyG}, listed(1, 7, 1, " ↓ 3 more")},
 		} {
 			m = press(m, step.keys...)
 			assertListed(t, m, step.want...)
-			if got := len(body(screenLines(m))); got > 13 {
+			if got := len(body(screenLines(m))); got > 15 {
 				t.Errorf("screen has %d lines, want the last one free", got)
 			}
 		}
