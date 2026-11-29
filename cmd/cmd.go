@@ -134,6 +134,7 @@ func execute(args []string, d deps) error {
 		newBeadsCmd(d),
 		newConfigCmd(d),
 		newPowerCmd(d),
+		newTopCmd(d),
 		newVersionCmd(d),
 	)
 

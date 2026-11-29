@@ -1,0 +1,227 @@
+// Package top is the `blf top` process viewer. The model sees the machine only
+// through Reader, Sender and Clock, so everything but the darwin files builds
+// and tests on any system.
+package top
+
+import (
+	"errors"
+	"syscall"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+// Identity names one process: pids are reused, so the start time is part of it.
+type Identity struct {
+	PID   int
+	Start int64 // start time in Unix microseconds
+}
+
+type Process struct {
+	ID             Identity
+	PPID           int
+	UID            uint32 // effective user id
+	Yours          bool
+	Name           string        // short name from the process list
+	Path           string        // executable path, "" if unknown
+	Args           []string      // yours only, argv including argv[0]
+	Command        string        // system only, the full ps command line
+	Cwd            string        // yours only
+	ResponsiblePID int           // 0 if unknown
+	CPUTime        time.Duration // cumulative
+	Memory         uint64        // bytes: footprint (yours), resident (system)
+}
+
+type CPUTicks struct{ Busy, Idle uint32 } // cumulative, may wrap
+
+type Pressure int // 1 normal, 2 warning, 4 critical
+
+const (
+	pressureNormal   Pressure = 1
+	pressureWarning  Pressure = 2
+	pressureCritical Pressure = 4
+)
+
+type Totals struct {
+	Cores       int
+	CPU         *CPUTicks // each pointer is nil when its read failed
+	MemoryTotal *uint64
+	MemoryUsed  *uint64
+	Swap        *uint64
+	Pressure    *Pressure
+}
+
+type Snapshot struct {
+	Processes []Process
+	Totals    Totals
+	Failures  []error // parts of the read that failed
+}
+
+type Reader interface {
+	Read() (Snapshot, error) // an error means the process list failed
+	Alive(id Identity) bool  // the same process still runs
+}
+
+// Replies to the macOS quit request.
+const (
+	QuitAccepted = 0
+	QuitRefused  = -128
+	QuitNoAnswer = -1712
+	QuitNotAnApp = -600
+)
+
+var ErrProcessGone = errors.New("process is gone")
+
+type Sender interface {
+	Signal(pid int, sig syscall.Signal) error // ErrProcessGone if no such process
+	Quit(pid int) (reply int, err error)      // the macOS quit request
+}
+
+type Clock interface {
+	Now() time.Time // carries a monotonic reading
+	After(d time.Duration, msg tea.Msg) tea.Cmd
+}
+
+type realClock struct{}
+
+// NewClock returns the clock backed by the system time and bubbletea timers.
+func NewClock() Clock { return realClock{} }
+
+func (realClock) Now() time.Time { return time.Now() }
+
+func (realClock) After(d time.Duration, msg tea.Msg) tea.Cmd {
+	return tea.Tick(d, func(time.Time) tea.Msg { return msg })
+}
+
+// Proc is a process as the model sees it.
+type Proc struct {
+	Process
+	Cores    float64
+	CPUKnown bool
+}
+
+type Config struct {
+	Reader  Reader
+	Sender  Sender
+	Clock   Clock
+	SelfPID int
+	Home    string
+}
+
+// minSampleGap is the shortest time between two CPU samples. A closer read
+// would show noise, for example the read that follows a quit.
+const minSampleGap = 500 * time.Millisecond
+
+// cpuSample is the baseline the next CPU numbers are measured from.
+type cpuSample struct {
+	at    time.Time // start of the read
+	procs map[Identity]time.Duration
+	ticks *CPUTicks
+}
+
+type readMsg struct {
+	start time.Time
+	snap  Snapshot
+	err   error
+}
+
+type Model struct {
+	cfg    Config
+	width  int
+	height int
+
+	loaded   bool // a read has succeeded
+	totals   Totals
+	procs    []Proc
+	baseline *cpuSample
+	cores    map[Identity]float64 // from the last CPU sample
+	busy     *float64             // busy fraction of the whole Mac, nil if unknown
+}
+
+func New(cfg Config) Model { return Model{cfg: cfg} }
+
+// Run shows the model full screen until the user quits.
+func Run(cfg Config) error {
+	if cfg.Clock == nil {
+		cfg.Clock = NewClock()
+	}
+	_, err := tea.NewProgram(New(cfg)).Run()
+	return err
+}
+
+func (m Model) Init() tea.Cmd { return m.readCmd() }
+
+func (m Model) readCmd() tea.Cmd {
+	return func() tea.Msg {
+		start := m.cfg.Clock.Now()
+		snap, err := m.cfg.Reader.Read()
+		return readMsg{start: start, snap: snap, err: err}
+	}
+}
+
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+	case tea.KeyPressMsg:
+		switch msg.String() {
+		case "q", "ctrl+c":
+			return m, tea.Quit
+		}
+	case readMsg:
+		if msg.err == nil {
+			m.apply(msg.start, msg.snap)
+		}
+	}
+	return m, nil
+}
+
+// apply shows a successful read.
+func (m *Model) apply(start time.Time, snap Snapshot) {
+	if m.baseline == nil || start.Sub(m.baseline.at) >= minSampleGap {
+		m.sample(start, snap)
+	}
+	m.loaded = true
+	m.totals = snap.Totals
+	m.procs = make([]Proc, len(snap.Processes))
+	for i, p := range snap.Processes {
+		cores, known := m.cores[p.ID]
+		m.procs[i] = Proc{Process: p, Cores: cores, CPUKnown: known}
+	}
+}
+
+// sample computes the CPU numbers against the baseline and replaces it.
+func (m *Model) sample(start time.Time, snap Snapshot) {
+	next := &cpuSample{at: start, procs: map[Identity]time.Duration{}, ticks: snap.Totals.CPU}
+	for _, p := range snap.Processes {
+		next.procs[p.ID] = p.CPUTime
+	}
+
+	m.cores = map[Identity]float64{}
+	m.busy = nil
+	if prev := m.baseline; prev != nil {
+		elapsed := start.Sub(prev.at)
+		for id, cpu := range next.procs {
+			if before, ok := prev.procs[id]; ok {
+				m.cores[id] = max(0, float64(cpu-before)/float64(elapsed))
+			}
+		}
+		m.busy = busyFraction(prev.ticks, next.ticks)
+	}
+	m.baseline = next
+}
+
+// busyFraction returns nil when the two tick reads cannot be compared. The
+// uint32 subtraction keeps a wrapped counter correct.
+func busyFraction(before, after *CPUTicks) *float64 {
+	if before == nil || after == nil {
+		return nil
+	}
+	busy := float64(after.Busy - before.Busy)
+	total := busy + float64(after.Idle-before.Idle)
+	if total == 0 {
+		return nil
+	}
+	fraction := busy / total
+	return &fraction
+}
