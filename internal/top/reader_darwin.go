@@ -1,14 +1,242 @@
 package top
 
-import "errors"
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"os"
+	"time"
+	"unsafe"
 
-var errReaderNotImplemented = errors.New("process reader: not implemented")
+	"github.com/ebitengine/purego"
+	"golang.org/x/sys/unix"
+)
 
-type darwinReader struct{}
+// The constants and struct layouts below come from the macOS headers and XNU;
+// see docs/research/top-process-data.md on branch research/top-process-data.
+const (
+	rusageInfoV0      = 0
+	kernProcArgs2     = 49
+	pidPathSize       = 4096
+	pidVnodePathInfo  = 9
+	vnodePathInfoSize = 2352
+	cwdOffset         = 152
+	pathMax           = 1024
+	statZombie        = 5
+)
+
+type rusageV0 struct {
+	UUID             [16]byte
+	User             uint64 // Mach ticks
+	System           uint64 // Mach ticks
+	PkgIdleWakeups   uint64
+	InterruptWakeups uint64
+	Pageins          uint64
+	Wired            uint64
+	Resident         uint64
+	Footprint        uint64
+	StartAbstime     uint64
+	ExitAbstime      uint64
+}
+
+// staticKey holds the short name too: a process that replaced its program keeps
+// its identity and must be read again.
+type staticKey struct {
+	id   Identity
+	name string
+}
+
+// staticInfo is what does not change while a process runs one program.
+type staticInfo struct {
+	path        string
+	args        []string
+	responsible int
+}
+
+type darwinReader struct {
+	euid         uint32
+	numer, denom uint64 // Mach ticks to nanoseconds
+	cache        map[staticKey]staticInfo
+	argBuf       []byte
+
+	list        func() ([]unix.KinfoProc, error)
+	rusage      func(pid, flavor int32, buf unsafe.Pointer) int32
+	pidpath     func(pid int32, buf unsafe.Pointer, size uint32) int32
+	pidinfo     func(pid, flavor int32, arg uint64, buf unsafe.Pointer, size int32) int32
+	sysctl      func(mib unsafe.Pointer, miblen uint32, old, oldlen, new unsafe.Pointer, newlen uintptr) int32
+	responsible func(pid int32) int32 // nil if this macOS lacks the symbol
+}
+
+type symbolLookup func(name string) (uintptr, error)
+
+func openLibSystem() (symbolLookup, error) {
+	lib, err := purego.Dlopen("/usr/lib/libSystem.B.dylib", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	if err != nil {
+		return nil, fmt.Errorf("process reader: %w", err)
+	}
+	return func(name string) (uintptr, error) { return purego.Dlsym(lib, name) }, nil
+}
 
 // NewReader returns the macOS process reader.
-func NewReader() (Reader, error) { return darwinReader{}, nil }
+func NewReader() (Reader, error) {
+	lookup, err := openLibSystem()
+	if err != nil {
+		return nil, err
+	}
+	r, err := newDarwinReader(lookup)
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
+}
 
-func (darwinReader) Read() (Snapshot, error) { return Snapshot{}, errReaderNotImplemented }
+func newDarwinReader(lookup symbolLookup) (*darwinReader, error) {
+	r := &darwinReader{
+		euid: uint32(os.Geteuid()),
+		list: func() ([]unix.KinfoProc, error) { return unix.SysctlKinfoProcSlice("kern.proc.all") },
+	}
 
-func (darwinReader) Alive(Identity) bool { return false }
+	var timebase func(info unsafe.Pointer) int32
+	required := []struct {
+		name string
+		fn   any
+	}{
+		{"proc_pid_rusage", &r.rusage},
+		{"proc_pidpath", &r.pidpath},
+		{"proc_pidinfo", &r.pidinfo},
+		{"sysctl", &r.sysctl},
+		{"mach_timebase_info", &timebase},
+	}
+	// Each symbol is looked up first: registering a missing one panics.
+	for _, s := range required {
+		addr, err := lookup(s.name)
+		if err != nil {
+			return nil, fmt.Errorf("process reader: missing symbol %s: %w", s.name, err)
+		}
+		purego.RegisterFunc(s.fn, addr)
+	}
+	// Private symbol, so the reader works without it.
+	if addr, err := lookup("responsibility_get_pid_responsible_for_pid"); err == nil {
+		purego.RegisterFunc(&r.responsible, addr)
+	}
+
+	var info struct{ Numer, Denom uint32 }
+	if ret := timebase(unsafe.Pointer(&info)); ret != 0 || info.Denom == 0 {
+		return nil, fmt.Errorf("process reader: mach_timebase_info failed (%d)", ret)
+	}
+	r.numer, r.denom = uint64(info.Numer), uint64(info.Denom)
+
+	// A smaller buffer than the kernel's limit would cut long argument lists.
+	argMax, err := unix.SysctlUint32("kern.argmax")
+	if err != nil {
+		return nil, fmt.Errorf("process reader: kern.argmax: %w", err)
+	}
+	r.argBuf = make([]byte, argMax)
+	return r, nil
+}
+
+func (r *darwinReader) Read() (Snapshot, error) {
+	list, err := r.list()
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("process list: %w", err)
+	}
+
+	var snap Snapshot
+	cache := make(map[staticKey]staticInfo, len(r.cache))
+	for i := range list {
+		k := &list[i]
+		pid, uid := k.Proc.P_pid, k.Eproc.Ucred.Uid
+		if pid == 0 || uid != r.euid {
+			continue
+		}
+		var usage rusageV0
+		if r.rusage(pid, rusageInfoV0, unsafe.Pointer(&usage)) != 0 {
+			continue
+		}
+		id := identity(k)
+		key := staticKey{id: id, name: unix.ByteSliceToString(k.Proc.P_comm[:])}
+		info, ok := r.cache[key]
+		if !ok {
+			info = r.readStatic(pid)
+		}
+		cache[key] = info
+		snap.Processes = append(snap.Processes, Process{
+			ID:             id,
+			PPID:           int(k.Eproc.Ppid),
+			UID:            uid,
+			Yours:          true,
+			Name:           key.name,
+			Path:           info.path,
+			Args:           info.args,
+			Cwd:            r.cwd(pid),
+			ResponsiblePID: info.responsible,
+			CPUTime:        time.Duration((usage.User + usage.System) * r.numer / r.denom),
+			Memory:         usage.Footprint,
+		})
+	}
+	r.cache = cache
+	return snap, nil
+}
+
+// Alive uses none of the reader's state, so it is safe while Read runs.
+func (r *darwinReader) Alive(id Identity) bool {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", id.PID)
+	return err == nil && identity(k) == id && k.Proc.P_stat != statZombie
+}
+
+func identity(k *unix.KinfoProc) Identity {
+	start := k.Proc.P_starttime
+	return Identity{PID: int(k.Proc.P_pid), Start: start.Sec*1_000_000 + int64(start.Usec)}
+}
+
+func (r *darwinReader) readStatic(pid int32) staticInfo {
+	info := staticInfo{path: r.path(pid), args: r.args(pid)}
+	if r.responsible != nil {
+		info.responsible = max(0, int(r.responsible(pid)))
+	}
+	return info
+}
+
+func (r *darwinReader) path(pid int32) string {
+	var buf [pidPathSize]byte
+	n := r.pidpath(pid, unsafe.Pointer(&buf), pidPathSize)
+	if n <= 0 {
+		return ""
+	}
+	return string(buf[:n])
+}
+
+func (r *darwinReader) cwd(pid int32) string {
+	var buf [vnodePathInfoSize]byte
+	if r.pidinfo(pid, pidVnodePathInfo, 0, unsafe.Pointer(&buf), vnodePathInfoSize) <= 0 {
+		return ""
+	}
+	return unix.ByteSliceToString(buf[cwdOffset : cwdOffset+pathMax])
+}
+
+func (r *darwinReader) args(pid int32) []string {
+	mib := [3]int32{unix.CTL_KERN, kernProcArgs2, pid}
+	size := uintptr(len(r.argBuf))
+	if r.sysctl(unsafe.Pointer(&mib), uint32(len(mib)), unsafe.Pointer(&r.argBuf[0]), unsafe.Pointer(&size), nil, 0) != 0 {
+		return nil
+	}
+	return parseProcArgs(r.argBuf[:size])
+}
+
+// parseProcArgs reads a KERN_PROCARGS2 buffer: argc, the executable path, NUL
+// padding, argc strings, then the environment, which is never returned.
+func parseProcArgs(buf []byte) []string {
+	if len(buf) < 4 {
+		return nil
+	}
+	argc := int(int32(binary.NativeEndian.Uint32(buf)))
+	_, rest, _ := bytes.Cut(buf[4:], []byte{0})
+	rest = bytes.TrimLeft(rest, "\x00")
+	var args []string
+	for len(args) < argc && len(rest) > 0 {
+		var arg []byte
+		arg, rest, _ = bytes.Cut(rest, []byte{0})
+		args = append(args, string(arg))
+	}
+	return args
+}
