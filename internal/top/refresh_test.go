@@ -64,9 +64,35 @@ func (s *session) finish() {
 	if s.running == nil {
 		s.t.Fatal("no read is running")
 	}
-	read := s.running
+	msg := s.running()
+	if _, ok := msg.(readMsg); !ok {
+		s.t.Fatalf("the running command returned %#v, want a read", msg)
+	}
 	s.running = nil
-	s.send(read())
+	s.send(msg)
+}
+
+// confirm presses y on a box of one target. The program runs the commands of a
+// batch together: here the send runs, and the read after it stays in flight.
+// While a read runs, y has to return the send alone.
+func (s *session) confirm() {
+	s.t.Helper()
+	next, cmd := s.m.Update(keyY)
+	s.m = next.(Model)
+	if cmd == nil {
+		s.t.Fatal("y returned no command")
+	}
+	msg := cmd()
+	if s.running == nil {
+		batch, ok := msg.(tea.BatchMsg)
+		if !ok || len(batch) != 2 {
+			s.t.Fatalf("y returned %#v, want the send and a read", msg)
+		}
+		msg, s.running = batch[0](), batch[1]
+	}
+	if _, ok := msg.(sentMsg); !ok {
+		s.t.Fatalf("y returned %#v, want the send", msg)
+	}
 }
 
 // readsAfter expects the next read to start exactly after d, and finishes it.
@@ -108,6 +134,15 @@ func quiet(n int) []fakeRead {
 	script := make([]fakeRead, n)
 	for i := range script {
 		script[i] = fakeRead{snap: headerData(0, 0)}
+	}
+	return script
+}
+
+// oneRow is a script of reads that list one process, so x opens a box.
+func oneRow(n int) []fakeRead {
+	script := make([]fakeRead, n)
+	for i := range script {
+		script[i] = fakeRead{snap: processes(program(1, "alpha", gb))}
 	}
 	return script
 }
@@ -239,6 +274,103 @@ func TestRefresh(t *testing.T) {
 				s.send(key)
 				s.readsAfter(2 * time.Second)
 			})
+		}
+	})
+
+	t.Run("no read starts while a confirm box is open", func(t *testing.T) {
+		s := started(t, oneRow(2)...)
+		s.send(keyX)
+		s.advance(time.Minute)
+		s.noRead("behind the box")
+	})
+
+	t.Run("a freeze that ends behind a confirm box starts no read", func(t *testing.T) {
+		s := started(t, oneRow(2)...)
+		s.send(keyJ)
+		s.send(keyX)
+		s.advance(time.Minute)
+		s.noRead("behind the box")
+	})
+
+	t.Run("a read that ends while a confirm box is open is dropped", func(t *testing.T) {
+		s := started(t, append(oneRow(2), fakeRead{err: errors.New("dropped")})...)
+		s.startsAfter(2 * time.Second)
+		s.send(keyX)
+		before := s.m.View().Content
+		s.finish()
+		if got := s.m.View().Content; got != before {
+			t.Fatalf("screen changed:\n%q\nwant:\n%q", got, before)
+		}
+		s.advance(time.Minute)
+		s.noRead("behind the box")
+	})
+
+	t.Run("cancelling a confirm box reads at once", func(t *testing.T) {
+		for name, key := range map[string]tea.KeyPressMsg{"n": keyN, "esc": keyEsc} {
+			t.Run(name, func(t *testing.T) {
+				s := started(t, oneRow(4)...)
+				s.send(keyX)
+				s.send(key)
+				s.finish()
+				s.readsAfter(2 * time.Second)
+			})
+		}
+	})
+
+	t.Run("cancelling a confirm box waits for a running freeze", func(t *testing.T) {
+		for name, key := range map[string]tea.KeyPressMsg{"n": keyN, "esc": keyEsc} {
+			t.Run(name, func(t *testing.T) {
+				s := started(t, oneRow(3)...)
+				s.send(keyJ)
+				s.send(keyX)
+				s.send(key)
+				s.noRead("during the freeze")
+				s.readsAfter(5 * time.Second)
+			})
+		}
+	})
+
+	t.Run("confirming ends the freeze and reads at once", func(t *testing.T) {
+		s := started(t, oneRow(6)...)
+		s.send(keyJ)
+		s.send(keyX)
+		s.confirm()
+		s.finish()
+		// The old freeze timer is due during these and does nothing.
+		for range 3 {
+			s.readsAfter(2 * time.Second)
+		}
+	})
+
+	t.Run("closing a confirm box during a read reads again after it", func(t *testing.T) {
+		closers := map[string]func(*session){
+			"cancel":  func(s *session) { s.send(keyEsc) },
+			"confirm": (*session).confirm,
+		}
+		for name, closeBox := range closers {
+			t.Run(name, func(t *testing.T) {
+				s := started(t, oneRow(5)...)
+				s.startsAfter(2 * time.Second)
+				s.send(keyX)
+				closeBox(s)
+				s.finish()
+				if s.running == nil {
+					t.Fatal("no read started when the running one ended")
+				}
+				s.finish()
+				s.readsAfter(2 * time.Second)
+			})
+		}
+	})
+
+	t.Run("focus and blur behind a confirm box start no read", func(t *testing.T) {
+		s := started(t, oneRow(2)...)
+		s.send(keyX)
+		for _, msg := range []tea.Msg{tea.BlurMsg{}, tea.FocusMsg{}, tea.BlurMsg{}} {
+			s.send(msg)
+			s.noRead("behind the box")
+			s.advance(time.Minute)
+			s.noRead("behind the box")
 		}
 	})
 

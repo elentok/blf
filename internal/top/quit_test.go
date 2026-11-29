@@ -320,6 +320,16 @@ func TestQuit(t *testing.T) {
 		}
 	})
 
+	t.Run("a process gone at the signal counts as gone", func(t *testing.T) {
+		m := press(listModel(t, claude()...), keyForceX)
+		m.cfg.Sender.(*fakeSender).signalErrs = map[int]error{11: ErrProcessGone}
+		_, results := confirmed(m)
+		if len(results) != 3 || results[1].target.ID != claude()[1].ID || !errors.Is(results[1].err, ErrProcessGone) ||
+			results[0].err != nil || results[2].err != nil {
+			t.Errorf("results = %+v", results)
+		}
+	})
+
 	t.Run("each result names its target", func(t *testing.T) {
 		m := press(listModel(t, claude()...), keyX)
 		m.cfg.Sender.(*fakeSender).replies = map[int]int{10: QuitRefused}
