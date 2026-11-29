@@ -126,60 +126,194 @@ func (m *Model) sortTree(nodes []*treeNode) {
 	}
 }
 
+// treeNodes are all processes of the tree by identity.
+func (m Model) treeNodes() map[Identity]*treeNode {
+	out := map[Identity]*treeNode{}
+	var add func(nodes []*treeNode)
+	add = func(nodes []*treeNode) {
+		for _, node := range nodes {
+			out[node.proc.ID] = node
+			add(node.children)
+		}
+	}
+	add(m.roots)
+	return out
+}
+
+// searchedNodes are the processes the tree shows during a search: the matches and
+// their parents. It is nil without a search, which shows everything.
+func (m Model) searchedNodes() map[*treeNode]bool {
+	if m.search.text == "" {
+		return nil
+	}
+	nodes := m.treeNodes()
+	shown := map[*treeNode]bool{}
+	for _, row := range m.rows {
+		for _, p := range m.matches(row) {
+			for node := nodes[p.ID]; node != nil && !shown[node]; node = node.parent {
+				shown[node] = true
+			}
+		}
+	}
+	return shown
+}
+
 // treeLines are the lines of the tree view: the top-level processes and what is
 // under the open ones.
 func (m Model) treeLines() []listItem {
+	shown := m.searchedNodes()
+	visible := func(nodes []*treeNode) []*treeNode {
+		if shown == nil {
+			return nodes
+		}
+		return slices.DeleteFunc(slices.Clone(nodes), func(n *treeNode) bool { return !shown[n] })
+	}
 	var lines []listItem
 	// indent is what the guides of the lines below a node start with.
 	var add func(node *treeNode, guide, indent string)
 	add = func(node *treeNode, guide, indent string) {
-		lines = append(lines, listItem{kind: treeLine, node: node, guide: guide})
-		if !m.treeOpen[node.proc.ID] {
+		children := visible(node.children)
+		open := len(children) > 0 && m.treeIsOpen(node.proc.ID)
+		lines = append(lines, listItem{kind: treeLine, node: node, guide: guide, foldable: len(children) > 0, open: open})
+		if !open {
 			return
 		}
-		for i, child := range node.children {
+		for i, child := range children {
 			branch, below := "├  ", "│  "
-			if i == len(node.children)-1 {
+			if i == len(children)-1 {
 				branch, below = "└  ", "   "
 			}
 			add(child, indent+branch, indent+below)
 		}
 	}
-	for _, root := range m.roots {
+	for _, root := range visible(m.roots) {
 		add(root, "", "")
 	}
 	return lines
 }
 
+// treeIsOpen says whether a parent is open. A search starts with all of them open.
+func (m Model) treeIsOpen(id Identity) bool {
+	if m.search.text != "" {
+		return !m.search.treeClosed[id]
+	}
+	return m.treeOpen[id]
+}
+
+// setTreeOpen keeps the open state of a parent, for a search apart from the usual
+// one.
+func (m *Model) setTreeOpen(id Identity, open bool) {
+	switch {
+	case m.search.text != "":
+		if m.search.treeClosed == nil {
+			m.search.treeClosed = map[Identity]bool{}
+		}
+		m.search.treeClosed[id] = !open
+	case open:
+		m.treeOpen[id] = true
+	default:
+		delete(m.treeOpen, id)
+	}
+}
+
 // openTreeNode opens a parent, and the chain of single children below it, so that
 // a deep branch takes one key.
 func (m *Model) openTreeNode(node *treeNode) {
-	m.treeOpen[node.proc.ID] = true
+	m.setTreeOpen(node.proc.ID, true)
 	for len(node.children) == 1 && len(node.children[0].children) == 1 {
 		node = node.children[0]
-		m.treeOpen[node.proc.ID] = true
+		m.setTreeOpen(node.proc.ID, true)
 	}
+}
+
+// switchView shows the other view. A selection the person chose moves along. If
+// its new line is not on the list, the selection stays where that view had it.
+func (m *Model) switchView() {
+	followed := m.followed
+	m.tree = !m.tree
+	m.cursor, m.hidden = m.hidden, m.cursor
+	if followed != nil {
+		var key itemKey
+		if m.tree {
+			key = m.showInTree(*followed)
+		} else {
+			key = m.rowTarget(*followed)
+		}
+		m.followed = &key
+	}
+	m.settle()
+}
+
+// showInTree turns a followed line of the grouped view into its tree line, and
+// opens the parents of that line. An app row stands for its biggest process that
+// was started from outside the row.
+func (m *Model) showInTree(key itemKey) itemKey {
+	id := key.proc
+	nodes := m.treeNodes()
+	if key.kind == rowLine || key.kind == hiddenLine {
+		i := slices.IndexFunc(m.rows, func(r Row) bool { return r.Key == key.row })
+		if i < 0 {
+			return key
+		}
+		inRow := map[*treeNode]bool{}
+		for _, p := range m.rows[i].Procs {
+			inRow[nodes[p.ID]] = true
+		}
+		// The processes of a row are already in the sort order.
+		for _, p := range m.rows[i].Procs {
+			if !inRow[nodes[p.ID].parent] {
+				id = p.ID
+				break
+			}
+		}
+	}
+	node := nodes[id]
+	if node == nil {
+		return key
+	}
+	if shown := m.searchedNodes(); shown == nil || shown[node] {
+		for up := node.parent; up != nil; up = up.parent {
+			// Both, so that the parent stays open when a search is cleared.
+			m.treeOpen[up.proc.ID] = true
+			delete(m.search.treeClosed, up.proc.ID)
+		}
+	}
+	return itemKey{kind: treeLine, proc: id}
+}
+
+// rowTarget turns a followed tree line into its app row, or into its process line
+// if that row is open.
+func (m Model) rowTarget(key itemKey) itemKey {
+	for _, row := range m.rows {
+		if !slices.ContainsFunc(row.Procs, func(p Proc) bool { return p.ID == key.proc }) {
+			continue
+		}
+		if m.openState(row) == closedRow {
+			return itemKey{kind: rowLine, row: row.Key}
+		}
+		return itemKey{kind: processLine, proc: key.proc}
+	}
+	return key
 }
 
 // openTreeKey handles the open and close keys on a line of the tree.
 func (m *Model) openTreeKey(key string, lines []listItem, index int) {
 	line := lines[index]
 	node := line.node
-	open := len(node.children) > 0 && m.treeOpen[node.proc.ID]
 	switch key {
 	case "right", "l":
-		if !open && len(node.children) > 0 {
+		if !line.open && line.foldable {
 			m.openTreeNode(node)
 		}
 	case "enter":
-		if open {
-			delete(m.treeOpen, node.proc.ID)
-		} else if len(node.children) > 0 {
+		if line.open {
+			m.setTreeOpen(node.proc.ID, false)
+		} else if line.foldable {
 			m.openTreeNode(node)
 		}
 	case "left", "h":
-		if open {
-			delete(m.treeOpen, node.proc.ID)
+		if line.open {
+			m.setTreeOpen(node.proc.ID, false)
 		} else if node.parent != nil {
 			index = slices.IndexFunc(lines, func(l listItem) bool { return l.node == node.parent })
 			line = lines[index]
@@ -193,14 +327,17 @@ func (m *Model) openTreeKey(key string, lines []listItem, index int) {
 // treeLabel fills the name column of a tree line: guide, arrow, name, grey note
 // and own note. The grey note gives way first, then the cores of the own note,
 // then the name.
-func (w *lineWriter) treeLabel(line listItem, open bool, width int) {
+func (w *lineWriter) treeLabel(line listItem, width int) {
 	node := line.node
 	arrow, style := "  ", textStyle
 	if len(node.children) > 0 {
-		arrow, style = "▸ ", boldStyle
-		if open {
-			arrow = "▾ "
-		}
+		style = boldStyle
+	}
+	switch {
+	case line.open:
+		arrow = "▾ "
+	case line.foldable:
+		arrow = "▸ "
 	}
 	guide := ansi.Truncate(line.guide, width, "")
 	arrow = ansi.Truncate(arrow, width-ansi.StringWidth(guide), "")

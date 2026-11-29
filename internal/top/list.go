@@ -30,7 +30,9 @@ type listItem struct {
 	hidden []Proc // hiddenLine only
 	last   bool   // the last line below an open row
 	node   *treeNode
-	guide  string // treeLine only, like node
+	guide  string // treeLine only, like node and the two below
+	// foldable is set when lines can show under this one.
+	foldable, open bool
 }
 
 // itemKey is what a followed line is found by after the list changed. A process

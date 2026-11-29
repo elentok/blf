@@ -250,16 +250,11 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		m.sortRows()
 		m.settle()
 	case "tab":
-		m.tree = !m.tree
-		m.cursor, m.hidden = m.hidden, m.cursor
-		m.settle()
-	// The tree cannot be searched, so its keys leave the filter alone.
+		m.switchView()
 	case "/":
-		m.search.typing = !m.tree
+		m.search.typing = true
 	case "esc":
-		if !m.tree {
-			m.setSearch("")
-		}
+		m.setSearch("")
 	case "?":
 		m.help = true
 	}

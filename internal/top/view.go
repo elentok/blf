@@ -176,9 +176,6 @@ func (m Model) list() (out []string, selectedLine int) {
 			w.boldMemory, w.boldCores = m.boldNumbers(line.row.Memory, line.row.Cores)
 		case treeLine:
 			w.boldMemory, w.boldCores = m.boldNumbers(line.node.memory, line.node.cores)
-			if m.treeOpen[line.node.proc.ID] {
-				level = openAll
-			}
 		}
 		w.writeLine(line, level, nameWidth(m.width), biggest, m.cfg.Home)
 		out = append(out, w.String())
@@ -251,7 +248,7 @@ func (w *lineWriter) writeLine(line listItem, level openLevel, width int, bigges
 		w.space(memoryWidth + 2 + rowBarWidth + coresWidth)
 	case treeLine:
 		node := line.node
-		w.treeLabel(line, level != closedRow, width)
+		w.treeLabel(line, width)
 		w.numbers(textStyle, lavenderStyle, node.memory, biggest, node.cores, node.cpuKnown)
 	}
 	w.space(2)

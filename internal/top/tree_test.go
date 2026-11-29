@@ -1,6 +1,7 @@
 package top
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -77,6 +78,13 @@ func resize(m Model, width, height int) Model {
 	return next.(Model)
 }
 
+func typeText(m Model, text string) Model {
+	for _, r := range text {
+		m = press(m, tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	return m
+}
+
 // chain is fish → zsh → go → two compile processes.
 func chain() []Process {
 	return []Process{
@@ -129,32 +137,179 @@ func TestTree(t *testing.T) {
 		}
 	})
 
-	t.Run("each view keeps its selection and open lines", func(t *testing.T) {
+	t.Run("tab leaves a never-chosen selection on top", func(t *testing.T) {
 		m := treeModel(t, 96, chain()...)
-		m = press(m, keyRight, keyDown)
-		m = press(m, keyTab)
-		assertNames(t, m, "▸ compile  2  under fish", "  go  under fish", "  zsh  under fish", "  fish")
-		assertNames(t, press(m, keyDown, keyTab), "▾ fish  own 10 MB", "└  ▾ zsh  own 20 MB", "   └  ▸ go  own 30 MB")
-		assertMarked(t, press(m, keyDown, keyTab), "└  ▾ zsh  own 20 MB")
-		if got := press(m, keyDown, keyTab, keyTab); got.selected != 1 {
-			t.Errorf("grouped selection %d, want 1", got.selected)
+		for range 3 {
+			m = press(m, keyTab)
+			if m.selected != 0 || m.followed != nil {
+				t.Errorf("tree %v: selected %d, followed %v", m.tree, m.selected, m.followed)
+			}
 		}
 	})
 
-	t.Run("a tree view ignores the search keys", func(t *testing.T) {
-		m := treeModel(t, 96, chain()...)
-		m = press(m, keyTab, keySlash)
-		for _, r := range "zsh" {
-			m = press(m, tea.KeyPressMsg{Code: r, Text: string(r)})
+	// The tool row has its biggest process under another one of the row.
+	nested := []Process{
+		child(mine(10, "/bin/fish"), 1, 5*mb),
+		child(mine(21, "/opt/bin/tool"), 10, 30*mb),
+		child(mine(22, "/opt/bin/tool"), 21, 500*mb),
+		child(mine(23, "/opt/bin/tool"), 10, 40*mb),
+		child(mine(24, "/opt/bin/kid"), 23, mb),
+		child(mine(25, "/opt/bin/leaf"), 24, mb),
+	}
+
+	t.Run("tab from an app row to its biggest process", func(t *testing.T) {
+		m := press(treeModel(t, 96, nested...), keyTab, keyUp, keyTab)
+		assertNames(t, m, "▾ fish  own 5 MB", "├  ▸ tool  own 30 MB", "└  ▸ tool  own 40 MB")
+		assertMarked(t, m, "└  ▸ tool  own 40 MB")
+		// The parents stay open.
+		assertNames(t, press(m, keyTab, keyTab), nameColumns(m)...)
+	})
+
+	t.Run("tab from a process line to the same process", func(t *testing.T) {
+		m := press(treeModel(t, 96, nested...), keyTab, keyRight, keyDown, keyTab)
+		assertNames(t, m, "▾ fish  own 5 MB", "├  ▾ tool  own 30 MB", "│  └    tool", "└  ▸ tool  own 40 MB")
+		assertMarked(t, m, "│  └    tool")
+		m = press(m, keyTab)
+		if want := (itemKey{kind: processLine, proc: nested[2].ID}); m.selected != 1 || *m.followed != want {
+			t.Errorf("back on line %d, %+v", m.selected, *m.followed)
 		}
+	})
+
+	t.Run("tab from a tree line to a closed row", func(t *testing.T) {
+		m := press(treeModel(t, 96, nested...), keyRight, keyDown, keyTab)
+		assertMarked(t, m, "▸ tool  3  under fish")
+		m = press(treeModel(t, 96, nested...), keyRight, keyEnd, keyTab)
+		assertMarked(t, m, "▸ tool  3  under fish")
+	})
+
+	// A shell with seven workers, the first the biggest.
+	workers := []Process{child(mine(10, "/bin/fish"), 1, 5*mb)}
+	for i := 1; i <= 7; i++ {
+		workers = append(workers, child(mine(20+i, "/opt/bin/w", "w", fmt.Sprint(i)), 10, uint64(80-10*i)*mb))
+	}
+
+	t.Run("tab to an open row", func(t *testing.T) {
+		m := press(treeModel(t, 96, workers...), keyTab, keyRight, keyTab)
+		assertMarked(t, m, "├    w  1")
+		m = press(m, keyDown, keyDown, keyDown, keyTab)
+		if m.selected != 4 || m.followed.proc != workers[4].ID {
+			t.Errorf("shown process: line %d, %+v", m.selected, *m.followed)
+		}
+
+		m = press(m, keyTab, keyEnd, keyTab)
+		lines := m.lines()
+		if len(lines) != 9 || m.selected != 6 || lines[6].proc.ID != workers[7].ID || lines[7].kind != hiddenLine {
+			t.Errorf("extra line: %d lines, selected %d", len(lines), m.selected)
+		}
+	})
+
+	t.Run("tab from the more line", func(t *testing.T) {
+		m := press(treeModel(t, 96, workers...), keyTab, keyRight, keyEnd, keyUp, keyTab)
+		assertMarked(t, m, "├    w  1")
+	})
+
+	t.Run("search and open lines survive tab", func(t *testing.T) {
+		m := press(treeModel(t, 96, workers...), keyRight, keyTab, keyUp, keyRight, keySlash)
+		m = typeText(m, "w")
 		m = press(m, keyEnter, keyTab)
-		assertNames(t, m, "▸ fish  own 10 MB")
-		if got := screenLines(m); strings.TrimRight(got[len(got)-1], " ") != helpLine {
-			t.Errorf("bottom line %q", got[len(got)-1])
+		if m.search.text != "w" || len(m.lines()) != 8 {
+			t.Errorf("tree: search %q, %d lines", m.search.text, len(m.lines()))
 		}
-		m = press(m, keySlash, keyEsc)
-		if m.search.typing || m.search.text != "zsh" {
-			t.Errorf("search typing %v, text %q", m.search.typing, m.search.text)
+		m = press(m, keyTab)
+		if m.search.text != "w" || len(m.lines()) != 8 {
+			t.Errorf("grouped: search %q, %d lines", m.search.text, len(m.lines()))
+		}
+		m = press(m, keyEsc)
+		if got := len(m.lines()); got != 8 {
+			t.Errorf("grouped after esc: %d lines", got)
+		}
+		if got := len(press(m, keyTab).lines()); got != 8 {
+			t.Errorf("tree after esc: %d lines", got)
+		}
+	})
+
+	t.Run("tab to a hidden line keeps the position", func(t *testing.T) {
+		// The tree shows fish as a parent of matches, the grouped view does not.
+		m := press(treeModel(t, 96, workers...), keySlash)
+		m = press(typeText(m, "w"), keyEnter, keyUp, keyTab)
+		if m.selected != 0 || m.followed.kind != rowLine || m.followed.row.Program != "w" {
+			t.Errorf("grouped: line %d, %+v", m.selected, *m.followed)
+		}
+
+		// The filter hides the biggest outside-started process of the followed row.
+		procs := slices.Clone(nested)
+		procs[2].Cwd = "/only/here"
+		m = press(treeModel(t, 96, procs...), keyTab, keySlash)
+		m = press(typeText(m, "only"), keyEnter, keyUp, keyTab)
+		if m.selected != 0 || m.followed.proc != procs[0].ID || len(m.treeOpen) != 0 {
+			t.Errorf("tree: line %d, %+v, open %v", m.selected, *m.followed, m.treeOpen)
+		}
+	})
+
+	searchTree := func(t *testing.T) Model {
+		t.Helper()
+		return treeModel(t, 96, append(chain(), child(mine(20, "/opt/bin/other"), 1, mb))...)
+	}
+
+	t.Run("search shows matches and their parents", func(t *testing.T) {
+		m := press(searchTree(t), keySlash)
+		m = typeText(m, "ZSH")
+		assertNumbers(t, m, "▾ fish  own 10 MB | 150 MB | …", "└    zsh  own 20 MB | 140 MB | …")
+		if !strings.Contains(m.View().Content, boldStyle.Render("zsh")) {
+			t.Error("a parent without visible lines is not bold")
+		}
+		if got := press(m, keyTab); !got.tree {
+			t.Error("tab acted while typing")
+		}
+		m = press(m, keyEnter)
+		assertBottom(t, m, " / ZSH   esc clear")
+		leaf := press(m, keyEnd, keyEnter, keyRight)
+		assertNames(t, leaf, "▾ fish  own 10 MB", "└    zsh  own 20 MB")
+		assertMarked(t, press(leaf, keyLeft), "▾ fish  own 10 MB")
+	})
+
+	t.Run("closing during a search", func(t *testing.T) {
+		m := press(searchTree(t), keyRight, keySlash)
+		m = press(typeText(m, "compile"), keyEnter)
+		found := []string{
+			"▾ fish  own 10 MB",
+			"└  ▾ zsh  own 20 MB",
+			"   └  ▾ go  own 30 MB",
+			"      ├    compile",
+			"      └    compile",
+		}
+		assertNames(t, m, found...)
+		closed := press(m, keyLeft)
+		assertNames(t, closed, "▸ fish  own 10 MB")
+		assertNames(t, press(closed, keyRight), found...)
+		assertNames(t, press(m, keyDown, keyEnter), "▾ fish  own 10 MB", "└  ▸ zsh  own 20 MB")
+		assertNames(t, press(closed, keyEsc),
+			"▾ fish  own 10 MB", "└  ▾ zsh  own 20 MB", "   └  ▸ go  own 30 MB", "  other")
+	})
+
+	t.Run("no matches", func(t *testing.T) {
+		m := press(searchTree(t), keySlash)
+		m = typeText(m, "zshx")
+		if got := strings.TrimSpace(body(screenLines(m))[listStart]); got != "no matches" {
+			t.Errorf("list %q", got)
+		}
+		m = press(m, keyBackspace)
+		assertNames(t, m, "▾ fish  own 10 MB", "└    zsh  own 20 MB")
+		assertNames(t, press(m, keyEsc), "▸ fish  own 10 MB", "  other")
+	})
+
+	t.Run("search matches as in the grouped view", func(t *testing.T) {
+		cli := mine(10, "/Applications/Zed.app/Contents/MacOS/cli")
+		tool := mine(11, "/opt/bin/tool", "tool", "--serve")
+		tool.Cwd = "/work/site"
+		daemon := system(12, "/usr/libexec/python3")
+		daemon.Command = "/usr/libexec/python3 /opt/watch.py"
+		m := treeModel(t, 96, child(cli, 1, 30*mb), child(tool, 1, 20*mb), child(daemon, 1, 10*mb))
+		for query, want := range map[string]int{"zed": 10, "tool": 11, "site": 11, "serve": 11, "watch.py": 12} {
+			lines := typeText(press(m, keySlash), query).lines()
+			if len(lines) != 1 || lines[0].node.proc.ID.PID != want {
+				t.Errorf("%q: %d lines, want only pid %d", query, len(lines), want)
+			}
 		}
 	})
 
@@ -399,8 +554,9 @@ func TestTree(t *testing.T) {
 		if got := press(m, keyTab); got.top != 0 {
 			t.Errorf("grouped scroll %d", got.top)
 		}
-		if got := press(m, keyTab, keyTab); got.top != 12 {
-			t.Errorf("tree scroll %d", got.top)
+		// Back from the app row, the biggest process is selected and scrolled to.
+		if got := press(m, keyTab, keyTab); got.selected != 0 || got.top != 0 {
+			t.Errorf("tree selected %d, scroll %d", got.selected, got.top)
 		}
 	})
 }
