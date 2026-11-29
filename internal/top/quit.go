@@ -44,14 +44,23 @@ type confirmBox struct {
 	busiest     string              // line text of the busiest target
 }
 
-// sentMsg is the result of one send. A target that was gone before the send has
-// ErrProcessGone.
+// sendOutcome is what became of one send.
+type sendOutcome int
+
+const (
+	sendAccepted sendOutcome = iota
+	sendNoAnswer             // the app did not reply to the quit request in time
+	sendRefused              // the app replied that it will not quit
+	sendGone                 // the process had ended before it got anything
+	sendFailed
+)
+
+// sentMsg is the result of one send.
 type sentMsg struct {
-	target Proc
-	reply  int    // of a quit request
-	app    string // the row name of a target that is an app itself
-	err    error
-	action *quitAction
+	target  Proc
+	outcome sendOutcome
+	app     string // the row name of a target that is an app itself
+	action  *quitAction
 }
 
 // openConfirm handles x and X on the selected line.
@@ -221,41 +230,61 @@ func (m *Model) sends(box confirmBox) []tea.Cmd {
 	}
 	for i, target := range targets {
 		m.mark(target.ID, box.item, branches, action)
-		signal := func(sig syscall.Signal) (int, error) { return QuitAccepted, sender.Signal(target.ID.PID, sig) }
-		app := box.apps[target.ID]
-		var send func() (int, error)
-		switch {
-		case box.force:
-			send = func() (int, error) { return signal(syscall.SIGKILL) }
-		case app != "":
-			send = func() (int, error) {
-				reply, err := sender.Quit(target.ID.PID)
-				if err != nil || reply != QuitNotAnApp {
-					return reply, err
-				}
-				// The request took time, so the pid is checked again.
-				if !reader.Alive(target.ID) {
-					return QuitAccepted, nil
-				}
-				reply, err = signal(syscall.SIGTERM)
-				if errors.Is(err, ErrProcessGone) {
-					err = nil
-				}
-				return reply, err
-			}
-		default:
-			send = func() (int, error) { return signal(syscall.SIGTERM) }
-		}
+		app, force := box.apps[target.ID], box.force
 		cmds[i] = func() tea.Msg {
-			// The pid may belong to another process by now.
-			if !reader.Alive(target.ID) {
-				return sentMsg{target: target, err: ErrProcessGone, action: action}
-			}
-			reply, err := send()
-			return sentMsg{target: target, reply: reply, app: app, err: err, action: action}
+			outcome := send(reader, sender, target.ID, force, app != "")
+			return sentMsg{target: target, outcome: outcome, app: app, action: action}
 		}
 	}
 	return cmds
+}
+
+// send gives one process what it should get: SIGKILL when forced, a quit request
+// when it is an app itself, and SIGTERM otherwise.
+func send(reader Reader, sender Sender, id Identity, force, isApp bool) sendOutcome {
+	// The pid may belong to another process by now.
+	if !reader.Alive(id) {
+		return sendGone
+	}
+	switch {
+	case force:
+		return signalOutcome(sender.Signal(id.PID, syscall.SIGKILL))
+	case !isApp:
+		return signalOutcome(sender.Signal(id.PID, syscall.SIGTERM))
+	}
+	reply, err := sender.Quit(id.PID)
+	switch {
+	case err != nil:
+		return signalOutcome(err)
+	case reply == QuitAccepted:
+		return sendAccepted
+	case reply == QuitNoAnswer:
+		return sendNoAnswer
+	case reply == QuitRefused:
+		return sendRefused
+	case reply != QuitNotAnApp:
+		return sendFailed
+	}
+	// The request took time, so the pid is checked again.
+	if !reader.Alive(id) {
+		return sendAccepted
+	}
+	// The process was there for the request, so its end since then is a success.
+	if outcome := signalOutcome(sender.Signal(id.PID, syscall.SIGTERM)); outcome != sendGone {
+		return outcome
+	}
+	return sendAccepted
+}
+
+// signalOutcome is the outcome of a send that has no reply, or of one that failed.
+func signalOutcome(err error) sendOutcome {
+	switch {
+	case err == nil:
+		return sendAccepted
+	case errors.Is(err, ErrProcessGone):
+		return sendGone
+	}
+	return sendFailed
 }
 
 // isAppItself says whether p is the app of the row, not one of its helpers: its

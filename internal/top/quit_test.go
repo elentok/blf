@@ -679,7 +679,7 @@ func TestQuit(t *testing.T) {
 		if want := []sentCall{killCall(10), killCall(12)}; !slices.Equal(calls, want) {
 			t.Errorf("calls = %v, want %v", calls, want)
 		}
-		if len(results) != 3 || results[1].target.ID != claude()[1].ID || !errors.Is(results[1].err, ErrProcessGone) {
+		if len(results) != 3 || results[1].target.ID != claude()[1].ID || results[1].outcome != sendGone {
 			t.Errorf("results = %+v", results)
 		}
 	})
@@ -688,8 +688,8 @@ func TestQuit(t *testing.T) {
 		m := press(listModel(t, claude()...), keyForceX)
 		m.cfg.Sender.(*fakeSender).signalErrs = map[int]error{11: ErrProcessGone}
 		_, results := confirmed(m)
-		if len(results) != 3 || results[1].target.ID != claude()[1].ID || !errors.Is(results[1].err, ErrProcessGone) ||
-			results[0].err != nil || results[2].err != nil {
+		if len(results) != 3 || results[1].target.ID != claude()[1].ID || results[1].outcome != sendGone ||
+			results[0].outcome != sendAccepted || results[2].outcome != sendAccepted {
 			t.Errorf("results = %+v", results)
 		}
 	})
@@ -700,7 +700,8 @@ func TestQuit(t *testing.T) {
 		failure := errors.New("not permitted")
 		m.cfg.Sender.(*fakeSender).quitErrs = map[int]error{10: failure}
 		_, results := confirmed(m)
-		if len(results) != 1 || results[0].target.ID.PID != 10 || results[0].reply != QuitRefused || results[0].err != failure {
+		// The error wins over the reply.
+		if len(results) != 1 || results[0].target.ID.PID != 10 || results[0].outcome != sendFailed {
 			t.Errorf("results = %+v", results)
 		}
 	})

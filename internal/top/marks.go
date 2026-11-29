@@ -1,7 +1,6 @@
 package top
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -97,23 +96,23 @@ func (m *Model) sent(msg sentMsg) {
 		}
 	}
 
-	switch {
-	case errors.Is(msg.err, ErrProcessGone):
+	switch msg.outcome {
+	case sendAccepted:
+		return
+	case sendNoAnswer:
+		stillRunning()
+		return
+	case sendGone:
 		action.gone++
 		if current {
 			delete(m.marks, id)
 		}
-	case msg.err == nil && msg.reply == QuitAccepted:
-		return
-	case msg.err == nil && msg.reply == QuitNoAnswer:
-		stillRunning()
-		return
-	case msg.err == nil && msg.reply == QuitRefused:
+	case sendRefused:
 		action.failed++
 		action.refused++
 		action.refusedApp = msg.app
 		stillRunning()
-	default:
+	case sendFailed:
 		action.failed++
 		switch {
 		case !current:
