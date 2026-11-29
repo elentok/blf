@@ -120,6 +120,12 @@ func pressKey(m Model, key tea.KeyPressMsg) (Model, tea.Cmd) {
 
 func screenText(m Model) string { return ansi.Strip(m.View().Content) }
 
+// selectLine selects a list line by its index, blank lines not counted.
+func selectLine(m Model, index int) Model {
+	m.selected = index
+	return m
+}
+
 const (
 	mb = uint64(1) << 20
 	gb = uint64(1) << 30

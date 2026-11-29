@@ -134,13 +134,15 @@ type Model struct {
 	totals   Totals
 	procs    []Proc
 	grouper  grouper
-	rows     []Row // procs grouped
+	rows     []Row // procs grouped, in screen order
+	open     map[RowKey]openLevel
+	selected int // index into lines()
 	baseline *cpuSample
 	cores    map[Identity]float64 // from the last CPU sample
 	busy     *float64             // busy fraction of the whole Mac, nil if unknown
 }
 
-func New(cfg Config) Model { return Model{cfg: cfg} }
+func New(cfg Config) Model { return Model{cfg: cfg, open: map[RowKey]openLevel{}} }
 
 // Run shows the model full screen until the user quits.
 func Run(cfg Config) error {
@@ -169,6 +171,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.String() {
 		case "q", "ctrl+c":
 			return m, tea.Quit
+		case "right", "l", "left", "h", "enter":
+			m.openKey(msg.String())
 		}
 	case readMsg:
 		if msg.err == nil {
@@ -190,7 +194,7 @@ func (m *Model) apply(start time.Time, snap Snapshot) {
 		cores, known := m.cores[p.ID]
 		m.procs[i] = Proc{Process: p, Cores: cores, CPUKnown: known}
 	}
-	m.rows = m.grouper.Group(m.procs)
+	m.rows = byMemory(m.grouper.Group(m.procs))
 }
 
 // sample computes the CPU numbers against the baseline and replaces it.

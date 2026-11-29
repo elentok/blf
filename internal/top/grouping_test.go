@@ -2,10 +2,15 @@ package top
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 const (
@@ -345,6 +350,396 @@ func TestGroupingRunnersInBundles(t *testing.T) {
 	)
 	if got := processName(mine(3, embedded, embedded, "/src/tool.js")); got != "tool" {
 		t.Errorf("processName of the embedded runner = %q, want tool", got)
+	}
+}
+
+var (
+	keyRight = tea.KeyPressMsg{Code: tea.KeyRight}
+	keyLeft  = tea.KeyPressMsg{Code: tea.KeyLeft}
+	keyEnter = tea.KeyPressMsg{Code: tea.KeyEnter}
+	keyL     = tea.KeyPressMsg{Code: 'l', Text: "l"}
+	keyH     = tea.KeyPressMsg{Code: 'h', Text: "h"}
+)
+
+// listProc is a process with its memory and cumulative CPU time.
+func listProc(p Proc, memory uint64, cpu time.Duration) Process {
+	p.Memory, p.CPUTime = memory, cpu
+	return p.Process
+}
+
+// listLine is a list line at 96 columns as assertList reads it. filled is the
+// filled cells of the bar; 0 means the half cell of a tiny number.
+func listLine(marker, name, memory string, filled int, cores string) string {
+	head := cells(filled)
+	if filled == 0 {
+		head, filled = "╸", 1
+	}
+	track := strings.Repeat("─", 16-filled)
+	return fmt.Sprintf("  %s%-54s%10s  %s%8s  ", marker, name, memory, head+track, cores)
+}
+
+// trackCells matches a bar track by its color, #313244 or #45475a when selected.
+var trackCells = regexp.MustCompile(`\x1b\[38;2;(?:49;50;68|69;71;90)(?:;48;2;49;50;68)?m━+`)
+
+// moreLine is a stripped "N more" line at 96 columns.
+func moreLine(marker, text string) string {
+	return fmt.Sprintf("  %s%-90s  ", marker, "      "+text)
+}
+
+// listStart is the first screen line of the list.
+const listStart = 7
+
+// assertList compares the list lines, with bar tracks shown as "─".
+func assertList(t *testing.T, m Model, want ...string) {
+	t.Helper()
+	marked := trackCells.ReplaceAllStringFunc(m.View().Content, func(s string) string {
+		return strings.ReplaceAll(s, "━", "─")
+	})
+	got := strings.Split(ansi.Strip(marked), "\n")[listStart:]
+	if !slices.Equal(got, want) {
+		t.Errorf("list:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// listModel is a model at 96 by 40 after one read of the processes.
+func listModel(t *testing.T, procs ...Process) Model {
+	t.Helper()
+	m, _ := newTestModel(96, 40, fakeRead{snap: Snapshot{Processes: procs}})
+	return deliverRead(t, m)
+}
+
+// workers are n processes of one program, of 100 MB steps, smallest pid biggest.
+func workers(n int) []Process {
+	var procs []Process
+	for i := range n {
+		procs = append(procs, listProc(mine(i+1, "/opt/bin/worker"), uint64(n-i)*100*mb, 0))
+	}
+	return procs
+}
+
+func TestGroupingScreenLayout(t *testing.T) {
+	for _, width := range []int{96, 120} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			m, _ := newTestModel(width, 30, fakeRead{snap: headerData(0, 0)})
+			m = deliverRead(t, m)
+			lines := screenLines(m)
+			if len(lines) != listStart {
+				t.Fatalf("lines = %q", lines)
+			}
+			nameWidth := width - 42
+			left, sortName := "  Grouped   Tree", "sorted by impact"
+			heading := fmt.Sprintf("    %-*s    MEMORY%18s   CORES  ", nameWidth, "APP", "")
+			want := []string{
+				"",
+				left + strings.Repeat(" ", width-len(left)-len(sortName)-2) + sortName + "  ",
+				"",
+				heading,
+			}
+			if !slices.Equal(lines[3:], want) {
+				t.Errorf("lines:\n%q\nwant:\n%q", lines[3:], want)
+			}
+			content := m.View().Content
+			for _, styled := range []string{
+				fg(colorLavender).Bold(true).Underline(true).Render("Grouped"),
+				dimStyle.Render("Tree"),
+				dimStyle.Render(sortName),
+				dimStyle.Render(heading),
+			} {
+				if !strings.Contains(content, styled) {
+					t.Errorf("missing %q in %q", styled, content)
+				}
+			}
+		})
+	}
+}
+
+func TestGroupingScreenRows(t *testing.T) {
+	long := "/opt/bin/" + strings.Repeat("x", 60)
+	m := listModel(t,
+		listProc(mine(1, "/opt/bin/small"), 100*mb, 0),
+		listProc(mine(2, "/opt/bin/pair"), 600*mb, 0),
+		listProc(mine(3, "/opt/bin/pair"), 200*mb, 0),
+		listProc(mine(4, long), 400*mb, 0),
+		listProc(mine(5, long), 1, 0),
+	)
+
+	assertList(t, m,
+		listLine("▌ ", "▸ pair  2", "800 MB", 16, "…"),
+		"",
+		listLine("  ", "▸ "+strings.Repeat("x", 48)+"…  2", "400 MB", 8, "…"),
+		"",
+		listLine("  ", "  small", "100 MB", 2, "…"),
+	)
+	content := m.View().Content
+	for name, styled := range map[string]string{
+		"arrow":  subStyle.Render("▸ "),
+		"name":   boldStyle.Render("small"),
+		"count":  dimStyle.Render("  2"),
+		"memory": fg(colorText).Render("    100 MB"),
+		"bar":    bar(100.0/800, 16, lavenderStyle),
+	} {
+		if !strings.Contains(content, styled) {
+			t.Errorf("%s: missing %q in %q", name, styled, content)
+		}
+	}
+}
+
+func TestGroupingScreenSelectedLine(t *testing.T) {
+	m := listModel(t,
+		listProc(mine(1, "/opt/bin/big"), 800*mb, 0),
+		listProc(mine(2, "/opt/bin/small"), 400*mb, 0),
+	)
+	line := strings.Split(selectLine(m, 1).View().Content, "\n")[listStart+2]
+
+	if got := ansi.StringWidth(line); got != 96 {
+		t.Errorf("width = %d, want 96", got)
+	}
+	// 48;2;49;50;68 is the background #313244.
+	for segment := range strings.SplitSeq(line, "\x1b[m") {
+		if ansi.Strip(segment) != "" && !strings.Contains(segment, "48;2;49;50;68") {
+			t.Errorf("segment without the selected background: %q", segment)
+		}
+	}
+	onSelected := func(color string) lipgloss.Style { return fg(color).Background(lipgloss.Color(colorSurface0)) }
+	for name, styled := range map[string]string{
+		"marker": onSelected(colorLavender).Render("▌ "),
+		"fill":   onSelected(colorLavender).Render(cells(8)),
+		"track":  onSelected("#45475a").Render(cells(8)),
+	} {
+		if !strings.Contains(line, styled) {
+			t.Errorf("%s: missing %q in %q", name, styled, line)
+		}
+	}
+	if strings.Contains(strings.Split(selectLine(m, 1).View().Content, "\n")[listStart], "48;2;49;50;68") {
+		t.Error("a line that is not selected has the background")
+	}
+}
+
+func TestGroupingScreenOrder(t *testing.T) {
+	m := listModel(t,
+		listProc(mine(1, "/opt/bin/beta"), 100*mb, 0),
+		listProc(mine(2, "/opt/bin/alpha"), 100*mb, 0),
+		listProc(mine(5, "/Applications/Ed.app/Contents/MacOS/zed"), 100*mb, 0),
+		listProc(mine(4, "/Applications/Ed.app/Contents/MacOS/zed"), 100*mb, 0),
+		listProc(mine(3, "/Applications/Ed.app/Contents/MacOS/ant"), 100*mb, 0),
+		listProc(mine(6, "/Applications/Ed.app/Contents/MacOS/zed"), 200*mb, 0),
+	)
+	m, _ = pressKey(m, keyRight)
+
+	var names []string
+	for _, line := range m.lines() {
+		if line.kind == processLine {
+			names = append(names, fmt.Sprint(line.proc.ID.PID))
+		} else {
+			names = append(names, line.row.Name)
+		}
+	}
+	want := []string{"Ed", "6", "3", "4", "5", "alpha", "beta"}
+	if !slices.Equal(names, want) {
+		t.Errorf("order = %q, want %q", names, want)
+	}
+}
+
+func TestGroupingScreenCutToHeight(t *testing.T) {
+	m, _ := newTestModel(96, 11, fakeRead{snap: Snapshot{Processes: []Process{
+		listProc(mine(1, "/opt/bin/one"), 300*mb, 0),
+		listProc(mine(2, "/opt/bin/two"), 200*mb, 0),
+		listProc(mine(3, "/opt/bin/three"), 100*mb, 0),
+	}}})
+	m = deliverRead(t, m)
+
+	// The eleventh line is left for the help line.
+	assertList(t, m,
+		listLine("▌ ", "  one", "300 MB", 16, "…"),
+		"",
+		listLine("  ", "  two", "200 MB", 11, "…"),
+	)
+}
+
+func TestGroupingScreenProcessLines(t *testing.T) {
+	m := listModel(t, workers(2)...)
+	m, _ = pressKey(m, keyRight)
+
+	assertList(t, m,
+		listLine("▌ ", "▾ worker  2", "300 MB", 16, "…"),
+		listLine("  ", "      worker", "200 MB", 11, "…"),
+		listLine("  ", "      worker", "100 MB", 5, "…"),
+	)
+	// The last line is selected, so the others have no background.
+	content := selectLine(m, 2).View().Content
+	for name, styled := range map[string]string{
+		"arrow":  subStyle.Render("▾ "),
+		"label":  subStyle.Render("worker"),
+		"memory": subStyle.Render("    200 MB"),
+		"bar":    bar(200.0/300, 16, fg("#585b70")),
+	} {
+		if !strings.Contains(content, styled) {
+			t.Errorf("%s: missing %q in %q", name, styled, content)
+		}
+	}
+}
+
+func TestGroupingScreenMore(t *testing.T) {
+	procs := workers(6)
+	m := listModel(t, procs...)
+	m, _ = pressKey(m, keyRight)
+
+	top := []string{
+		listLine("  ", "      worker", "600 MB", 5, "…"),
+		listLine("  ", "      worker", "500 MB", 4, "…"),
+		listLine("  ", "      worker", "400 MB", 3, "…"),
+		listLine("  ", "      worker", "300 MB", 2, "…"),
+		listLine("  ", "      worker", "200 MB", 2, "…"),
+	}
+	closed := listLine("▌ ", "▸ worker  6", "2.1 GB", 16, "…")
+	open := listLine("▌ ", "▾ worker  6", "2.1 GB", 16, "…")
+	assertList(t, m, slices.Concat([]string{open}, top, []string{moreLine("  ", "1 more · 100 MB")})...)
+	if want := dimStyle.Render("1 more · 100 MB"); !strings.Contains(m.View().Content, want) {
+		t.Errorf("more line is not dim: %q", m.View().Content)
+	}
+
+	for name, key := range map[string]tea.KeyPressMsg{"right": keyRight, "l": keyL, "enter": keyEnter} {
+		t.Run(name, func(t *testing.T) {
+			m := listModel(t, procs...)
+			m, _ = pressKey(m, keyRight)
+			m, _ = pressKey(selectLine(m, 6), key)
+			rest := listLine("▌ ", "      worker", "100 MB", 1, "…")
+			unselected := listLine("  ", "▾ worker  6", "2.1 GB", 16, "…")
+			assertList(t, m, slices.Concat([]string{unselected}, top, []string{rest})...)
+
+			m, _ = pressKey(selectLine(m, 0), keyLeft)
+			assertList(t, m, closed)
+			m, _ = pressKey(m, keyRight)
+			assertList(t, m, slices.Concat([]string{open}, top, []string{moreLine("  ", "1 more · 100 MB")})...)
+		})
+	}
+}
+
+func TestGroupingScreenMoreSumsHiddenMemory(t *testing.T) {
+	m := listModel(t, workers(8)...)
+	m, _ = pressKey(m, keyRight)
+
+	lines := screenLines(m)
+	if got, want := lines[len(lines)-1], moreLine("  ", "3 more · 600 MB"); got != want {
+		t.Errorf("last line = %q, want %q", got, want)
+	}
+}
+
+func TestGroupingScreenOpenAndCloseKeys(t *testing.T) {
+	// Lines of an open row of 6: the row, 5 processes, "1 more".
+	tests := []struct {
+		name     string
+		open     bool
+		line     int
+		key      tea.KeyPressMsg
+		wantOpen bool
+		wantLine int
+	}{
+		{"right opens", false, 0, keyRight, true, 0},
+		{"l opens", false, 0, keyL, true, 0},
+		{"enter opens", false, 0, keyEnter, true, 0},
+		{"right never closes", true, 0, keyRight, true, 0},
+		{"l never closes", true, 0, keyL, true, 0},
+		{"left closes", true, 0, keyLeft, false, 0},
+		{"h closes", true, 0, keyH, false, 0},
+		{"enter closes", true, 0, keyEnter, false, 0},
+		{"left on a closed row", false, 0, keyLeft, false, 0},
+		{"left on a process", true, 3, keyLeft, false, 0},
+		{"h on a process", true, 3, keyH, false, 0},
+		{"enter on a process", true, 3, keyEnter, true, 3},
+		{"right on a process", true, 3, keyRight, true, 3},
+		{"left on more", true, 6, keyLeft, false, 0},
+		{"h on more", true, 6, keyH, false, 0},
+	}
+	// A bigger row above, so the closed row is not at the top.
+	procs := append(workers(6), listProc(mine(100, "/opt/bin/first"), 4*gb, 0))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := selectLine(listModel(t, procs...), 1)
+			if tt.open {
+				m, _ = pressKey(m, keyRight)
+			}
+			m, _ = pressKey(selectLine(m, 1+tt.line), tt.key)
+
+			want := 2
+			if tt.wantOpen {
+				want = 8
+			}
+			if got := len(m.lines()); got != want {
+				t.Errorf("lines = %d, want %d", got, want)
+			}
+			if m.selected != 1+tt.wantLine {
+				t.Errorf("selected = %d, want %d", m.selected, 1+tt.wantLine)
+			}
+		})
+	}
+}
+
+func TestGroupingScreenOneProcessDoesNotOpen(t *testing.T) {
+	m := listModel(t, workers(1)...)
+	for _, key := range []tea.KeyPressMsg{keyRight, keyEnter} {
+		m, _ = pressKey(m, key)
+		assertList(t, m, listLine("▌ ", "  worker", "100 MB", 16, "…"))
+	}
+}
+
+func TestGroupingScreenKeysWithoutRows(t *testing.T) {
+	m := listModel(t)
+	for _, key := range []tea.KeyPressMsg{keyRight, keyLeft, keyEnter} {
+		m, _ = pressKey(m, key)
+	}
+	if got := len(screenLines(m)); got != listStart {
+		t.Errorf("screen lines = %d, want %d", got, listStart)
+	}
+}
+
+func TestGroupingScreenOpenKeptAcrossReads(t *testing.T) {
+	// The other row becomes the biggest, so the open row moves down.
+	other := listProc(mine(100, "/opt/bin/other"), mb, 0)
+	grown := other
+	grown.Memory = 4 * gb
+	m, clock := newTestModel(96, 40,
+		fakeRead{snap: Snapshot{Processes: append(workers(2), other)}},
+		fakeRead{snap: Snapshot{Processes: append(workers(2), grown)}},
+	)
+	m, _ = pressKey(deliverRead(t, m), keyRight)
+	clock.Advance(2 * time.Second)
+	m = deliverRead(t, m)
+
+	assertList(t, m,
+		listLine("▌ ", "  other", "4.0 GB", 16, "·"),
+		"",
+		listLine("  ", "▾ worker  2", "300 MB", 1, "·"),
+		listLine("  ", "      worker", "200 MB", 1, "·"),
+		listLine("  ", "      worker", "100 MB", 0, "·"),
+	)
+}
+
+func TestGroupingScreenCores(t *testing.T) {
+	tests := []struct {
+		cores float64
+		text  string
+		style lipgloss.Style
+	}{
+		{0.04, "·", dimStyle},
+		{0.05, "0.1", fg(colorText)},
+		{0.25, "0.2", fg(colorYellow)},
+		{0.7, "0.7", fg(colorRed)},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprint(tt.cores), func(t *testing.T) {
+			p := listProc(mine(1, "/opt/bin/busy"), 100*mb, 0)
+			later := p
+			later.CPUTime = time.Duration(tt.cores * float64(2*time.Second))
+			m := twoReads(t, Snapshot{Processes: []Process{p}}, Snapshot{Processes: []Process{later}})
+
+			assertList(t, m, listLine("▌ ", "  busy", "100 MB", 16, tt.text))
+			selected := tt.style.Background(lipgloss.Color(colorSurface0))
+			want := selected.Render(fmt.Sprintf("%8s", tt.text))
+			if !strings.Contains(m.View().Content, want) {
+				t.Errorf("cores missing %q in %q", want, m.View().Content)
+			}
+		})
 	}
 }
 

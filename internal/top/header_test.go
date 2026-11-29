@@ -58,7 +58,7 @@ func TestHeaderFirstRead(t *testing.T) {
 	m = deliverRead(t, m)
 
 	want := []string{"", barsLine("…", "15.2 / 24 GB"), "  swap 342 MB · pressure normal", ""}
-	got := screenLines(m)
+	got := screenLines(m)[:len(want)]
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("screen:\n%q\nwant:\n%q", got, want)
 	}
@@ -154,6 +154,24 @@ func TestHeaderProcessCPU(t *testing.T) {
 	clock.Advance(2 * time.Second)
 	m = deliverRead(t, m)
 	assertProcs(t, m, proc(1, 10, 1.5, true), proc(2, 20, 0, true), proc(3, 31, 0, false))
+}
+
+func TestHeaderProcessEllipsis(t *testing.T) {
+	snap := Snapshot{Processes: []Process{
+		listProc(mine(1, "/opt/bin/sync"), 200*mb, 0),
+		listProc(mine(2, "/opt/bin/sync"), 100*mb, 0),
+	}}
+	m, _ := newTestModel(96, 30, fakeRead{snap: snap})
+	m, _ = pressKey(deliverRead(t, m), keyRight)
+
+	assertList(t, m,
+		listLine("▌ ", "▾ sync  2", "300 MB", 16, "…"),
+		listLine("  ", "      sync", "200 MB", 11, "…"),
+		listLine("  ", "      sync", "100 MB", 5, "…"),
+	)
+	if want := dimStyle.Render("       …"); !strings.Contains(m.View().Content, want) {
+		t.Errorf("unknown cores are not dim: %q", m.View().Content)
+	}
 }
 
 func TestHeaderShortGapKeepsCPU(t *testing.T) {
