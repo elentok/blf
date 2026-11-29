@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## [v0.8.0] - 2026-11-29
+
+- **`blf top`** - new command that shows what uses your Mac's CPU and memory (macOS only, refuses to
+  run with sudo):
+  - a grouped view (app, program and system rows) and a process tree with totals
+  - quit or force quit a process or a branch after a confirm box
+  - sort and search, with `?` listing all keys
+  - adapts to narrow and short terminals
+- **`blf clean-url`** - strips more tracking params: `aff_*` on all hosts, plus `tt`, `sk`,
+  `terminal_id`, `afSmartRedirect` and `pdp_npi` on AliExpress hosts
+- Added the `github.com/ebitengine/purego` v0.11.3 dependency (used by `blf top`)
+
 ## [v0.7.6] - 2026-10-05
 
 - **`blf herdr`** - new herdr integration (talks to the herdr server socket):
