@@ -273,8 +273,8 @@ func busiest(procs []Proc) Proc {
 	return top
 }
 
-// lines draws the box for a screen of the given width.
-func (b confirmBox) lines(screenWidth int) []string {
+// lines draws the box for a screen of the given size.
+func (b confirmBox) lines(screenWidth, screenHeight int) []string {
 	inner := max(2*confirmIndent+1, min(confirmWidth, screenWidth-confirmMargin))
 	room := inner - 2*confirmIndent
 
@@ -326,7 +326,12 @@ func (b confirmBox) lines(screenWidth int) []string {
 	if b.force {
 		content = append(content, redStyle.Render("Unsaved work will be lost"))
 	}
-	content = append(content, "", b.keys(), "")
+	content = append(content, "", b.keys(room), "")
+	// On a screen that is too short, the padding goes first. That is enough: the
+	// rest of the tallest box fits the lowest screen that shows the list.
+	if len(content)+2 > screenHeight { // two border lines
+		content = content[1 : len(content)-1]
+	}
 
 	for i, line := range content {
 		content[i] = ansi.Truncate(line, room, "…")
@@ -357,8 +362,9 @@ func choice(key, text string, memory uint64, room int) string {
 }
 
 // keys is the line of the box keys. Without a choice, the confirm key is a button
-// on it.
-func (b confirmBox) keys() string {
+// on it. The gaps shrink when the line is wider than the room, so the cancel key
+// is not cut.
+func (b confirmBox) keys(room int) string {
 	label := "quit"
 	if b.force {
 		label = "force quit"
@@ -367,12 +373,17 @@ func (b confirmBox) keys() string {
 		label += " all"
 	}
 	key := lavenderStyle.Bold(true)
-	var line string
+	var keys []string
 	if b.branch == nil {
-		line = buttonStyle.Render(" y  "+label+" ") + "   "
+		keys = append(keys, buttonStyle.Render(" y  "+label+" "))
 	}
 	if !b.force {
-		line += key.Render("f") + subStyle.Render(" force quit") + "   "
+		keys = append(keys, key.Render("f")+subStyle.Render(" force quit"))
 	}
-	return line + key.Render("esc") + subStyle.Render(" cancel")
+	keys = append(keys, key.Render("esc")+subStyle.Render(" cancel"))
+	line := strings.Join(keys, "   ")
+	if lipgloss.Width(line) > room {
+		line = strings.Join(keys, "  ")
+	}
+	return line
 }

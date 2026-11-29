@@ -1037,7 +1037,7 @@ func TestQuitSelf(t *testing.T) {
 			"esc cancel",
 			"",
 		)
-		if got := strings.Join(m.confirm.lines(96), "\n"); !strings.Contains(got, yellowStyle.Render(warning)) {
+		if got := strings.Join(m.confirm.lines(96, 40), "\n"); !strings.Contains(got, yellowStyle.Render(warning)) {
 			t.Errorf("box = %q", got)
 		}
 	})

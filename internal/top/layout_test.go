@@ -259,6 +259,50 @@ func TestLayout(t *testing.T) {
 		}
 	})
 
+	t.Run("the tallest confirm box drops its padding to fit", func(t *testing.T) {
+		// A branch of a same-named app with a busy process, above blf top.
+		base := withSelf(treeModelWithCPU(t, map[int]float64{11: 0.5},
+			child(mine(10, "/Applications/Foo.app/Contents/MacOS/Foo"), 1, 2*gb),
+			child(mine(11, "/Applications/Foo.app/Contents/MacOS/other"), 10, gb),
+			child(mine(12, "/opt/bin/blf"), 11, mb),
+			child(mine(20, testHome+"/Applications/Foo.app/Contents/MacOS/Foo"), 1, mb),
+		), 12)
+		want := []string{
+			"Force quit Foo?",
+			"/Applications",
+			"",
+			" y  only this process             2.0 GB",
+			" a  it and 1 under it             3.0 GB",
+			"1 is busy right now: other (0.5 cores)",
+			"This also closes blf top",
+			"Unsaved work will be lost",
+			"",
+			"esc cancel",
+		}
+		assertBox(t, press(resize(base, 50, 12), keyForceX), want...)
+		assertBox(t, press(resize(base, 50, 13), keyForceX), want...)
+		padded := append(append([]string{""}, want...), "")
+		assertBox(t, press(resize(base, 50, 14), keyForceX), padded...)
+	})
+
+	t.Run("a narrow row box keeps the folder and every key", func(t *testing.T) {
+		base := openedList(t,
+			listProc(mine(10, "/Applications/Foo.app/Contents/MacOS/Foo"), 2*gb, 0),
+			listProc(mine(11, "/Applications/Foo.app/Contents/MacOS/other"), gb, 0),
+			listProc(mine(20, testHome+"/Applications/Foo.app/Contents/MacOS/Foo"), mb, 0),
+		)
+		assertBox(t, press(resize(base, 50, 12), keyX),
+			"",
+			"Quit all of Foo?",
+			"/Applications",
+			"",
+			"2 processes · frees about 3.0 GB",
+			"",
+			" y  quit all   f force quit  esc cancel",
+			"",
+		)
+	})
+
 	t.Run("help line drops entries from the end", func(t *testing.T) {
 		all := []string{"↑↓ move", "←→ open", "x quit", "X force quit", "/ search", "s sort", "tab view", "q exit", "? help"}
 		for _, tt := range []struct {

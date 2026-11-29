@@ -66,7 +66,7 @@ func (m Model) render() string {
 	var box []string
 	switch {
 	case m.confirm != nil:
-		box = m.confirm.lines(m.width)
+		box = m.confirm.lines(m.width, m.height)
 	case m.help:
 		box = helpBox(m.height)
 	}
