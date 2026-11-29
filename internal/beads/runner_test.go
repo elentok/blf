@@ -20,7 +20,8 @@ func TestExecRunner_success(t *testing.T) {
 	if _, err := exec.LookPath("bd"); err != nil {
 		t.Skip("bd not installed")
 	}
-	out, err := execRunner{}.Run([]string{"types", "--json"})
+	// "version" works without a beads database, unlike most bd commands.
+	out, err := execRunner{}.Run([]string{"version", "--json"})
 	if err != nil {
 		t.Fatalf("Run() unexpected error: %v", err)
 	}
