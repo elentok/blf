@@ -877,3 +877,159 @@ func TestQuitTree(t *testing.T) {
 		}
 	})
 }
+
+// quitTree presses the keys, confirms with the last one and delivers the results.
+func quitTree(m Model, keys ...tea.KeyPressMsg) Model {
+	last := len(keys) - 1
+	m, cmd := pressKey(press(m, keys[:last]...), keys[last])
+	for _, msg := range runAll(cmd) {
+		if sent, ok := msg.(sentMsg); ok {
+			next, _ := m.Update(sent)
+			m = next.(Model)
+		}
+	}
+	return m
+}
+
+func TestQuitTreeMarks(t *testing.T) {
+	// openAll opens claude and Helper, and stays on claude. daemon starts open
+	// with them, as the only parent below Helper that has one child.
+	openAll := func(m Model) Model {
+		return press(m, keyRight, keyDown, keyRight, keyDown, keyRight, keyUp, keyUp)
+	}
+	// without is claudeTree with the processes of the pids ended.
+	without := func(pids ...int) []Process {
+		return slices.DeleteFunc(claudeTree(), func(p Process) bool { return slices.Contains(pids, p.ID.PID) })
+	}
+
+	t.Run("y marks only the process", func(t *testing.T) {
+		m := quitTree(treeModel(t, 96, claudeTree()...), keyX, keyY)
+		assertMarks(t, m, "▸ claude  quitting…  own 2.0 GB")
+		assertMarks(t, openAll(m), "▾ claude  quitting…  own 2.0 GB")
+		// What is under it has no part in it.
+		assertMarks(t, readAfter(t, m, time.Second, without(10)...))
+	})
+
+	t.Run("a marks each signalled process", func(t *testing.T) {
+		m := quitTree(treeModel(t, 96, claudeTree()...), keyX, keyA)
+		assertMarks(t, openAll(m),
+			"▾ claude  quitting…  own 2.0 GB",
+			"└  ▾ Helper  quitting…  own 768 MB",
+			"   │  └    under  quitting…",
+			"   └    tool  quitting…",
+		)
+	})
+
+	t.Run("a mark replaces the grey note", func(t *testing.T) {
+		worker := mine(20, "/opt/bin/worker", "worker", "--once")
+		m := treeModel(t, 96, child(worker, 1, 200*mb))
+		assertNames(t, m, "  worker  --once")
+		assertMarks(t, quitTree(m, keyX, keyY), "  worker  quitting…")
+	})
+
+	t.Run("a closed parent keeps the mark while a hidden process is alive", func(t *testing.T) {
+		m := press(treeModel(t, 96, claudeTree()...), keyX)
+		// The parent itself gets no signal, so only what is under it counts.
+		m.cfg.Sender.(*fakeSender).quitErrs = map[int]error{10: errors.New("failed")}
+		m = quitTree(m, keyA)
+		assertMarks(t, m, "▸ claude  quitting…  own 2.0 GB")
+		// under is no longer below claude, and still counts for its branch.
+		assertMarks(t, readAfter(t, m, time.Second, without(11, 12)...), "  claude  quitting…")
+		assertMarks(t, readAfter(t, m, stillRunningAfter, without(11, 12)...), "  claude  still running")
+		assertMarks(t, readAfter(t, m, time.Second, without(11, 12, 14)...))
+	})
+
+	t.Run("still running wins on a branch", func(t *testing.T) {
+		procs := append(claudeTree(), child(mine(15, claudeApp), 11, mb))
+		m := press(treeModel(t, 96, procs...), keyX)
+		m.cfg.Sender.(*fakeSender).replies = map[int]int{15: QuitNoAnswer}
+		assertMarks(t, quitTree(m, keyA), "▸ claude  still running  own 2.0 GB")
+	})
+
+	t.Run("each child of a gone parent shows its own mark", func(t *testing.T) {
+		m := quitTree(treeModel(t, 96, claudeTree()...), keyX, keyA)
+		m = readAfter(t, m, time.Second, without(10)...)
+		assertMarks(t, m, "▸ Helper  quitting…  own 768 MB")
+		m = readAfter(t, m, time.Second, without(10, 11)...)
+		assertMarks(t, m, "  tool  quitting…")
+	})
+
+	t.Run("a grouped quit marks the signalled tree lines only", func(t *testing.T) {
+		m := press(treeModel(t, 96, claudeTree()...), keyTab)
+		m = press(quitTree(m, keyForceX, keyY), keyTab)
+		m = readAfter(t, m, time.Second, without(10)...)
+		assertMarks(t, openAll(m),
+			"▾ Helper  quitting…  own 768 MB",
+			"└    tool  quitting…",
+		)
+	})
+
+	t.Run("x on a quitting branch only notes it", func(t *testing.T) {
+		m := quitTree(treeModel(t, 96, claudeTree()...), keyX, keyA)
+		m, cmd := pressKey(m, keyX)
+		if m.confirm != nil || cmd != nil {
+			t.Errorf("box = %+v", m.confirm)
+		}
+		assertBottom(t, m, "claude is already quitting")
+	})
+
+	t.Run("x on a still running branch forces it, with both choices", func(t *testing.T) {
+		m := quitTree(treeModel(t, 96, claudeTree()...), keyX, keyA)
+		m = press(readAfter(t, m, stillRunningAfter, claudeTree()...), keyX)
+		assertBox(t, m,
+			"",
+			"Force quit claude?",
+			"",
+			" y  only this process                           2.0 GB",
+			" a  it and 3 under it                           3.1 GB",
+			"Unsaved work will be lost",
+			"",
+			"esc cancel",
+			"",
+		)
+	})
+
+	t.Run("a mark widens x on no other line", func(t *testing.T) {
+		tests := []struct {
+			name string
+			quit []tea.KeyPressMsg
+			next []tea.KeyPressMsg
+		}{
+			{"child of a quit process", []tea.KeyPressMsg{keyX, keyY}, []tea.KeyPressMsg{keyRight, keyDown, keyX}},
+			{"parent of a quit branch", []tea.KeyPressMsg{keyRight, keyDown, keyX, keyA}, []tea.KeyPressMsg{keyUp, keyX}},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				m := quitTree(treeModel(t, 96, claudeTree()...), tt.quit...)
+				m = press(readAfter(t, m, stillRunningAfter, claudeTree()...), tt.next...)
+				if m.confirm == nil || m.confirm.force {
+					t.Errorf("box = %+v, note %q", m.confirm, m.note)
+				}
+			})
+		}
+	})
+
+	t.Run("a branch keeps its mark when one of its processes is quit again", func(t *testing.T) {
+		m := press(treeModel(t, 96, claudeTree()...), keyRight, keyDown, keyX)
+		m.cfg.Sender.(*fakeSender).signalErrs = map[int]error{11: errors.New("failed")}
+		m = quitTree(m, keyA)
+		// Force quit tool, the last line below Helper.
+		m = quitTree(press(m, keyRight, keyDown, keyDown), keyForceX, keyY)
+		m = readAfter(t, m, time.Second, without(14)...)
+		assertMarks(t, m,
+			"└  ▾ Helper  quitting…  own 768 MB",
+			"   └    tool  quitting…",
+		)
+	})
+
+	t.Run("a mark outlasts the own note on a tight line", func(t *testing.T) {
+		m := treeModel(t, 64,
+			child(mine(20, "/opt/bin/worker"), 1, 200*mb),
+			child(mine(21, "/opt/bin/under"), 20, mb),
+		)
+		m = quitTree(m, keyX, keyY)
+		if got := screenText(m); !strings.Contains(got, "worker  quitting…") {
+			t.Errorf("screen:\n%s", got)
+		}
+	})
+}

@@ -30,9 +30,11 @@ type confirmBox struct {
 	targets []Proc
 	// branch is set for a tree line with processes of yours under it: the targets
 	// of a, which are the targets of y and those.
-	branch  []Proc
-	apps    map[Identity]string // the targets that are an app itself, by row name
-	busiest string              // line text of the busiest target
+	branch []Proc
+	// wholeBranch is set when a was chosen.
+	wholeBranch bool
+	apps        map[Identity]string // the targets that are an app itself, by row name
+	busiest     string              // line text of the busiest target
 }
 
 // sentMsg is the result of one send. A target that was gone before the send has
@@ -145,7 +147,7 @@ func (m *Model) confirmKey(key string) tea.Cmd {
 		return m.confirmed(*m.confirm)
 	case "a":
 		if box := *m.confirm; box.branch != nil {
-			box.targets = box.branch
+			box.targets, box.wholeBranch = box.branch, true
 			return m.confirmed(box)
 		}
 	}
@@ -173,8 +175,12 @@ func (m *Model) sends(box confirmBox) []tea.Cmd {
 	action := &quitAction{name: box.name, targets: len(targets)}
 	reader, sender := m.cfg.Reader, m.cfg.Sender
 	cmds := make([]tea.Cmd, len(targets))
+	var branches []Identity
+	if box.wholeBranch {
+		branches = []Identity{box.item.proc}
+	}
 	for i, target := range targets {
-		m.mark(target.ID, box.item, action)
+		m.mark(target.ID, box.item, branches, action)
 		signal := func(sig syscall.Signal) (int, error) { return QuitAccepted, sender.Signal(target.ID.PID, sig) }
 		app := box.apps[target.ID]
 		var send func() (int, error)

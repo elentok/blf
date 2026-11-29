@@ -3,6 +3,7 @@ package top
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,11 +25,14 @@ const (
 
 // quitMark is the state of one signalled process.
 type quitMark struct {
-	item   itemKey // the line that was quit
-	kind   markKind
-	sent   time.Time
-	action *quitAction
-	before *quitMark // comes back if this send fails
+	item itemKey // the line that was quit
+	// branches are the tree parents whose whole branch was quit with this process
+	// in it. They are kept here because the tree may move it elsewhere.
+	branches []Identity
+	kind     markKind
+	sent     time.Time
+	action   *quitAction
+	before   *quitMark // comes back if this send fails
 }
 
 // quitAction counts the results of one confirmed box, for its one note.
@@ -67,11 +71,12 @@ func processCount(n int) string {
 }
 
 // mark records that a process is being sent something.
-func (m *Model) mark(id Identity, item itemKey, action *quitAction) {
-	next := quitMark{item: item, kind: quittingMark, sent: m.cfg.Clock.Now(), action: action}
+func (m *Model) mark(id Identity, item itemKey, branches []Identity, action *quitAction) {
+	next := quitMark{item: item, branches: branches, kind: quittingMark, sent: m.cfg.Clock.Now(), action: action}
 	if before, ok := m.marks[id]; ok {
 		next.before = &before
-		// A quit of one line does not undo that the whole row was quit.
+		// A quit of one line does not undo that a whole branch or row was quit.
+		next.branches = slices.Concat(branches, before.branches)
 		if before.item.kind == rowLine {
 			next.item = before.item
 		}
@@ -139,19 +144,27 @@ func (m *Model) updateMarks(now time.Time, procs []Process) {
 }
 
 // markOf is the mark that a list line shows. A row shows one only if the row was
-// quit, or if its one process is the line that was.
+// quit, or if its one process is the line that was. A tree line shows the one of
+// its own process, and that of its branch if the branch was quit.
 func (m Model) markOf(line listItem) markKind {
 	switch {
 	case line.kind == processLine:
 		return m.marks[line.proc.ID].kind
+	case line.kind == treeLine:
+		id := line.node.proc.ID
+		return max(m.marks[id].kind, m.worstMark(func(q quitMark) bool { return slices.Contains(q.branches, id) }))
 	case line.kind != rowLine:
 		return noMark
 	case len(line.row.Procs) == 1:
 		return m.marks[line.row.Procs[0].ID].kind
 	}
+	return m.worstMark(func(q quitMark) bool { return q.item == line.key() })
+}
+
+func (m Model) worstMark(counts func(quitMark) bool) markKind {
 	kind := noMark
 	for _, mark := range m.marks {
-		if mark.item == line.key() {
+		if counts(mark) {
 			kind = max(kind, mark.kind)
 		}
 	}

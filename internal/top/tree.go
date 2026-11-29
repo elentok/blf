@@ -326,7 +326,8 @@ func (m *Model) openTreeKey(key string, lines []listItem, index int) {
 
 // treeLabel fills the name column of a tree line: guide, arrow, name, grey note
 // and own note. The grey note gives way first, then the cores of the own note,
-// then the name.
+// then the name. A quit mark takes the place of the grey note, and the own note
+// gives way to it.
 func (w *lineWriter) treeLabel(line listItem, width int) {
 	node := line.node
 	arrow, style := "  ", textStyle
@@ -343,21 +344,27 @@ func (w *lineWriter) treeLabel(line listItem, width int) {
 	arrow = ansi.Truncate(arrow, width-ansi.StringWidth(guide), "")
 	room := width - ansi.StringWidth(guide+arrow)
 
+	note, noteStyle := w.mark.replace(node.note)
+	// A mark is the last note to be cut, so it needs its room beside the name.
+	kept := node.name
+	if w.mark != noMark {
+		kept += "  " + note
+	}
 	own, short := node.ownNotes()
-	if ansi.StringWidth(node.name+own) > room {
+	if ansi.StringWidth(kept+own) > room {
 		own = short
 	}
 	// An own note that leaves no letter of the name is of no use.
-	if room-ansi.StringWidth(own) < 2 {
+	if room-ansi.StringWidth(own) < 2 || w.mark != noMark && ansi.StringWidth(kept+own) > room {
 		own = ""
 	}
 	name := ansi.Truncate(node.name, room-ansi.StringWidth(own), "…")
-	note := cutNote(node.note, room-ansi.StringWidth(name+own))
+	note = cutNote(note, room-ansi.StringWidth(name+own))
 
 	w.add(guideStyle, guide)
 	w.add(subStyle, arrow)
 	w.add(style, name)
-	w.add(dimStyle, note)
+	w.add(noteStyle, note)
 	w.add(subStyle, own)
 	w.space(room - ansi.StringWidth(name+note+own))
 }
