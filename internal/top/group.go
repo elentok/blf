@@ -24,6 +24,7 @@ type Row struct {
 	CPUKnown bool    // false when no member has a known CPU
 	Note     string  // of the closed row, set by annotate
 	OpenNote string  // of the open row
+	Folder   string  // of the bundle, only where two app rows share a name
 }
 
 func (k RowKey) name() string {

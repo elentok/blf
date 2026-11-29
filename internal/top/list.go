@@ -19,6 +19,7 @@ const (
 	rowLine lineKind = iota
 	processLine
 	hiddenLine // the "N more" line
+	treeLine
 )
 
 // listItem is one line of the list that can be selected.
@@ -28,6 +29,8 @@ type listItem struct {
 	proc   Proc   // processLine only
 	hidden []Proc // hiddenLine only
 	last   bool   // the last line below an open row
+	node   *treeNode
+	guide  string // treeLine only, like node
 }
 
 // itemKey is what a followed line is found by after the list changed. A process
@@ -35,12 +38,15 @@ type listItem struct {
 type itemKey struct {
 	kind lineKind
 	row  RowKey   // empty for a process line
-	proc Identity // processLine only
+	proc Identity // processLine and treeLine only
 }
 
 func (l listItem) key() itemKey {
-	if l.kind == processLine {
+	switch l.kind {
+	case processLine:
 		return itemKey{kind: processLine, proc: l.proc.ID}
+	case treeLine:
+		return itemKey{kind: treeLine, proc: l.node.proc.ID}
 	}
 	return itemKey{kind: l.kind, row: l.row.Key}
 }
@@ -74,6 +80,9 @@ func (m *Model) setOpen(key RowKey, level openLevel) {
 }
 
 func (m Model) lines() []listItem {
+	if m.tree {
+		return m.treeLines()
+	}
 	var lines []listItem
 	for _, row := range m.rows {
 		shown, hidden := row.Procs, []Proc(nil)
@@ -178,6 +187,10 @@ func (m *Model) openKey(key string) {
 		return
 	}
 	index := m.selectedIndex(lines)
+	if m.tree {
+		m.openTreeKey(key, lines, index)
+		return
+	}
 	line := lines[index]
 	level := m.openState(line.row)
 	opens := key == "right" || key == "l" || key == "enter"

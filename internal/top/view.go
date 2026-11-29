@@ -71,7 +71,7 @@ func (m Model) screen() []string {
 func (m Model) aboveList() []string {
 	lines := []string{""}
 	lines = append(lines, header(m.totals, m.busy, m.width)...)
-	return append(lines, "", viewLine(m.width, m.order), "", columnHeading(m.width, m.order))
+	return append(lines, "", viewLine(m.width, m.order, m.tree), "", columnHeading(m.width, m.order, m.tree))
 }
 
 // listHeight is how many screen lines the list gets below the given number.
@@ -107,15 +107,23 @@ func moreBelow(hidden []string) string {
 	return dimStyle.Render(fmt.Sprintf("    ↓ %d more", count))
 }
 
-func viewLine(width int, order sortOrder) string {
-	left := "  " + activeViewStyle.Render("Grouped") + "   " + dimStyle.Render("Tree")
+func viewLine(width int, order sortOrder, tree bool) string {
+	grouped, other := activeViewStyle, dimStyle
+	if tree {
+		grouped, other = other, grouped
+	}
+	left := "  " + grouped.Render("Grouped") + "   " + other.Render("Tree")
 	right := dimStyle.Render("sorted by " + order.String())
 	gap := max(1, width-2-lipgloss.Width(left)-lipgloss.Width(right))
 	return left + strings.Repeat(" ", gap) + right + "  "
 }
 
 // columnHeading marks the sorted column. Impact order sorts by no single one.
-func columnHeading(width int, order sortOrder) string {
+func columnHeading(width int, order sortOrder, tree bool) string {
+	names := "APP"
+	if tree {
+		names = "PROCESS"
+	}
 	// fmt pads by runes, which is right for the arrow.
 	column := func(title string, width int, sorted bool) string {
 		style := dimStyle
@@ -124,7 +132,7 @@ func columnHeading(width int, order sortOrder) string {
 		}
 		return style.Render(fmt.Sprintf("%*s", width, title))
 	}
-	return dimStyle.Render(fmt.Sprintf("    %-*s", nameWidth(width), "APP")) +
+	return dimStyle.Render(fmt.Sprintf("    %-*s", nameWidth(width), names)) +
 		column("MEMORY", memoryWidth, order == byMemory) +
 		dimStyle.Render(strings.Repeat(" ", 2+rowBarWidth)) +
 		column("CORES", coresWidth, order == byCPU) +
@@ -141,6 +149,13 @@ func (m Model) list() (out []string, selectedLine int) {
 	for _, row := range m.rows {
 		biggest = max(biggest, row.Memory)
 	}
+	if m.tree {
+		// A top-level total is at least as big as anything under it.
+		biggest = 0
+		for _, root := range m.roots {
+			biggest = max(biggest, root.memory)
+		}
+	}
 	lines := m.lines()
 	selected := m.selectedIndex(lines)
 	if len(lines) == 0 && m.search.text != "" {
@@ -155,10 +170,17 @@ func (m Model) list() (out []string, selectedLine int) {
 		if w.selected {
 			selectedLine = len(out)
 		}
-		if line.kind == rowLine {
-			w.boldMemory, w.boldCores = m.boldNumbers(line.row)
+		level := m.openState(line.row)
+		switch line.kind {
+		case rowLine:
+			w.boldMemory, w.boldCores = m.boldNumbers(line.row.Memory, line.row.Cores)
+		case treeLine:
+			w.boldMemory, w.boldCores = m.boldNumbers(line.node.memory, line.node.cores)
+			if m.treeOpen[line.node.proc.ID] {
+				level = openAll
+			}
 		}
-		w.writeLine(line, m.openState(line.row), nameWidth(m.width), biggest, m.cfg.Home)
+		w.writeLine(line, level, nameWidth(m.width), biggest, m.cfg.Home)
 		out = append(out, w.String())
 	}
 	return out, selectedLine
@@ -169,7 +191,7 @@ func (m Model) list() (out []string, selectedLine int) {
 type lineWriter struct {
 	strings.Builder
 	selected              bool
-	boldMemory, boldCores bool // app rows only
+	boldMemory, boldCores bool // app rows and tree lines only
 }
 
 func (w *lineWriter) on(style lipgloss.Style) lipgloss.Style {
@@ -227,6 +249,10 @@ func (w *lineWriter) writeLine(line listItem, level openLevel, width int, bigges
 		}
 		w.label(line.last, dimStyle, fmt.Sprintf("%d more · %s", len(line.hidden), formatMemory(memory)), "", width)
 		w.space(memoryWidth + 2 + rowBarWidth + coresWidth)
+	case treeLine:
+		node := line.node
+		w.treeLabel(line, level != closedRow, width)
+		w.numbers(textStyle, lavenderStyle, node.memory, biggest, node.cores, node.cpuKnown)
 	}
 	w.space(2)
 }

@@ -37,8 +37,8 @@ func annotate(rows []Row, home string) []Row {
 		if row.Key.System {
 			row.OpenNote = systemNote
 		} else if row.Key.Bundle != "" && sameName[row.Name] > 1 {
-			row.Note = tildePath(filepath.Dir(row.Key.Bundle), home)
-			row.OpenNote = row.Note
+			row.Folder = tildePath(filepath.Dir(row.Key.Bundle), home)
+			row.Note, row.OpenNote = row.Folder, row.Folder
 		}
 	}
 	return rows
@@ -79,6 +79,15 @@ func processText(row Row, p Proc, home string) string {
 	if row.Key.Bundle != "" || name != row.Name {
 		parts = append(parts, name)
 	}
+	parts = append(parts, folderAndArgs(p, home)...)
+	// A process with nothing to tell still needs a line that says what it is.
+	return cmp.Or(printable(strings.Join(parts, "  ")), name)
+}
+
+// folderAndArgs are the working folder and the arguments of a process, each only
+// if it has them.
+func folderAndArgs(p Proc, home string) []string {
+	var parts []string
 	if p.Cwd != "" {
 		parts = append(parts, tildePath(p.Cwd, home))
 	}
@@ -89,8 +98,7 @@ func processText(row Row, p Proc, home string) string {
 		}
 		parts = append(parts, strings.Join(args, " "))
 	}
-	// A process with nothing to tell still needs a line that says what it is.
-	return cmp.Or(printable(strings.Join(parts, "  ")), name)
+	return parts
 }
 
 // printable keeps a text on one screen line.

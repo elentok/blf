@@ -58,23 +58,24 @@ func (m Model) rank(memory uint64, cores float64) float64 {
 	return max(m.capacity.shares(memory, cores))
 }
 
-// boldNumbers says which numbers of an app row are bold: the sorted column, or in
-// impact order the number that set the row's rank.
-func (m Model) boldNumbers(row Row) (memory, cores bool) {
+// boldNumbers says which numbers of an app row or a tree line are bold: the
+// sorted column, or in impact order the number that set its rank.
+func (m Model) boldNumbers(bytes uint64, used float64) (memory, cores bool) {
 	switch m.order {
 	case byCPU:
 		return false, true
 	case byMemory:
 		return true, false
 	}
-	cpuShare, memoryShare := m.capacity.shares(row.Memory, row.Cores)
+	cpuShare, memoryShare := m.capacity.shares(bytes, used)
 	cores = m.capacity.memory > 0 && cpuShare > memoryShare
 	return !cores, cores
 }
 
-// sortRows orders the rows and the processes of each row by the current order,
-// biggest first, then by name and pid.
+// sortRows orders the rows, the processes of each row and the tree by the current
+// order, biggest first, then by name and pid.
 func (m *Model) sortRows() {
+	m.sortTree(m.roots)
 	for _, row := range m.rows {
 		slices.SortFunc(row.Procs, func(a, b Proc) int {
 			return cmp.Or(

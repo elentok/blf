@@ -50,7 +50,7 @@ func (m Model) bottomLine() string {
 		return fullWidth(prompt+onBase(textStyle).Render(typed+"▏"), m.width)
 	case m.note != "":
 		return noteLine(m.note, m.width)
-	case m.search.text != "":
+	case m.search.text != "" && !m.tree:
 		clear := onBase(plainStyle).Render("   ") + key.Render("esc") + text.Render(" clear")
 		kept := ansi.Truncate(m.search.text, max(0, room-lipgloss.Width(clear)), "…")
 		return fullWidth(prompt+onBase(textStyle).Render(kept)+clear, m.width)

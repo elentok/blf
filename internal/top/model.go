@@ -137,9 +137,11 @@ type Model struct {
 	grouper  grouper
 	rows     []Row // procs grouped, in screen order
 	open     map[RowKey]openLevel
-	selected int      // index into lines()
-	followed *itemKey // nil until the user moves, opens or closes
-	top      int      // the first list screen line shown
+	roots    []*treeNode // procs as a tree, in screen order
+	treeOpen map[Identity]bool
+	tree     bool // the tree view shows
+	cursor        // of the view that shows
+	hidden   cursor
 	order    sortOrder
 	capacity capacity
 	baseline *cpuSample
@@ -158,10 +160,17 @@ type Model struct {
 	help   bool // the help box is open
 }
 
+// cursor is where one view is: each view keeps its own.
+type cursor struct {
+	selected int      // index into lines()
+	followed *itemKey // nil until the user moves, opens or closes
+	top      int      // the first list screen line shown
+}
+
 // New returns a model whose first read counts as running, because Init starts
 // it.
 func New(cfg Config) Model {
-	return Model{cfg: cfg, open: map[RowKey]openLevel{}, reading: true}
+	return Model{cfg: cfg, open: map[RowKey]openLevel{}, treeOpen: map[Identity]bool{}, reading: true}
 }
 
 // Run shows the model full screen until the user quits.
@@ -240,10 +249,17 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		m.order = (m.order + 1) % sortOrders
 		m.sortRows()
 		m.settle()
+	case "tab":
+		m.tree = !m.tree
+		m.cursor, m.hidden = m.hidden, m.cursor
+		m.settle()
+	// The tree cannot be searched, so its keys leave the filter alone.
 	case "/":
-		m.search.typing = true
+		m.search.typing = !m.tree
 	case "esc":
-		m.setSearch("")
+		if !m.tree {
+			m.setSearch("")
+		}
 	case "?":
 		m.help = true
 	}
@@ -264,6 +280,7 @@ func (m *Model) apply(start time.Time, snap Snapshot) {
 	}
 	m.capacity.keep(snap.Totals)
 	m.rows = annotate(m.grouper.Group(m.procs), m.cfg.Home)
+	m.roots = buildTree(m.rows, m.cfg.Home)
 	m.sortRows()
 	m.settle()
 }
