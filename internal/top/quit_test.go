@@ -686,7 +686,6 @@ func TestQuit(t *testing.T) {
 			procs []Process
 			keys  []tea.KeyPressMsg
 		}{
-			{"tree view", claude(), []tea.KeyPressMsg{keyTab}},
 			{"system row", withSystem, nil},
 			{"N more line", workers(7), []tea.KeyPressMsg{keyRight, keyEnd}},
 			{"empty list", nil, nil},
@@ -731,6 +730,150 @@ func TestQuit(t *testing.T) {
 			if got := listed(m); len(got) != 2 || !strings.HasPrefix(got[1], ">") || !strings.Contains(got[1], "alpha") {
 				t.Errorf("%s: list = %q", key, got)
 			}
+		}
+	})
+}
+
+var keyA = tea.KeyPressMsg{Code: 'a', Text: "a"}
+
+// claudeTree is the app with a helper under it. Under the helper are a tool of
+// yours and a system process with another process of yours under it.
+func claudeTree() []Process {
+	return []Process{
+		child(mine(10, claudeApp), 1, 2*gb),
+		child(mine(11, claudeHelp), 10, 768*mb),
+		child(mine(12, claudeTool), 11, 256*mb),
+		child(system(13, "/usr/sbin/daemon"), 11, 512*mb),
+		child(mine(14, "/opt/bin/under"), 13, 100*mb),
+	}
+}
+
+// sentByPid presses the keys and returns what the sender got, ordered by pid.
+func sentByPid(m Model, keys ...tea.KeyPressMsg) []sentCall {
+	last := len(keys) - 1
+	m, cmd := pressKey(press(m, keys[:last]...), keys[last])
+	runAll(cmd)
+	calls := slices.Clone(sentCalls(m))
+	slices.SortStableFunc(calls, func(a, b sentCall) int { return a.pid - b.pid })
+	return calls
+}
+
+func TestQuitTree(t *testing.T) {
+	t.Run("the quit box of a parent offers the process and the branch", func(t *testing.T) {
+		m := press(treeModel(t, 96, claudeTree()...), keyX)
+		assertBox(t, m,
+			"",
+			"Quit claude?",
+			"",
+			" y  only this process                           2.0 GB",
+			" a  it and 3 under it                           3.1 GB",
+			"",
+			"f force quit   esc cancel",
+			"",
+		)
+		assertBox(t, press(m, keyF),
+			"",
+			"Force quit claude?",
+			"",
+			" y  only this process                           2.0 GB",
+			" a  it and 3 under it                           3.1 GB",
+			"Unsaved work will be lost",
+			"",
+			"esc cancel",
+			"",
+		)
+	})
+
+	t.Run("each choice sends to its targets", func(t *testing.T) {
+		tests := []struct {
+			name string
+			keys []tea.KeyPressMsg
+			want []sentCall
+		}{
+			{"y", []tea.KeyPressMsg{keyX, keyY}, []sentCall{quitCall(10)}},
+			{"a", []tea.KeyPressMsg{keyX, keyA}, []sentCall{quitCall(10), termCall(11), termCall(12), termCall(14)}},
+			{"force y", []tea.KeyPressMsg{keyForceX, keyY}, []sentCall{killCall(10)}},
+			{"force a", []tea.KeyPressMsg{keyForceX, keyA}, []sentCall{killCall(10), killCall(11), killCall(12), killCall(14)}},
+			{"a helper parent", []tea.KeyPressMsg{keyRight, keyDown, keyX, keyA}, []sentCall{termCall(11), termCall(12), termCall(14)}},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				if got := sentByPid(treeModel(t, 96, claudeTree()...), tt.keys...); !slices.Equal(got, tt.want) {
+					t.Errorf("calls = %v, want %v", got, tt.want)
+				}
+			})
+		}
+	})
+
+	t.Run("a branch includes the processes a search hides", func(t *testing.T) {
+		m := treeModel(t, 96, claudeTree()...)
+		m = press(typeText(press(m, keySlash), "tool"), keyEnter)
+		if got := sentByPid(m, keyX, keyA); len(got) != 4 {
+			t.Errorf("calls = %v", got)
+		}
+	})
+
+	t.Run("a leaf gets the process box, where a does nothing", func(t *testing.T) {
+		worker := mine(20, "/opt/bin/worker", "worker", "--once")
+		m := press(treeModel(t, 96, child(worker, 1, 200*mb)), keyX)
+		assertBox(t, m,
+			"", "Quit --once?", "", "1 process · frees about 200 MB", "",
+			" y  quit    f force quit   esc cancel", "")
+		if got := sentByPid(m, keyA, keyY); !slices.Equal(got, []sentCall{termCall(20)}) {
+			t.Errorf("calls = %v", got)
+		}
+	})
+
+	t.Run("a parent with only system processes under it gets the leaf box", func(t *testing.T) {
+		m := treeModel(t, 96,
+			child(mine(20, "/opt/bin/worker"), 1, 200*mb),
+			child(system(21, "/usr/sbin/daemon"), 20, mb),
+		)
+		assertBox(t, press(m, keyX),
+			"", "Quit worker?", "", "1 process · frees about 200 MB", "",
+			" y  quit    f force quit   esc cancel", "")
+	})
+
+	t.Run("a does nothing in the box of a row", func(t *testing.T) {
+		if got := sentByPid(listModel(t, claude()...), keyX, keyA); len(got) > 0 {
+			t.Errorf("calls = %v", got)
+		}
+	})
+
+	t.Run("busy processes count over the whole branch", func(t *testing.T) {
+		m := press(treeModelWithCPU(t, map[int]float64{12: 0.5}, claudeTree()...), keyX)
+		got := boxContent(m)
+		want := "1 is busy right now: tool (0.5 cores)"
+		if !slices.Contains(got, want) {
+			t.Errorf("box = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("a system line shows only the note", func(t *testing.T) {
+		m := treeModel(t, 96,
+			child(system(30, "/usr/sbin/daemon"), 1, 200*mb),
+			child(mine(31, "/opt/bin/worker"), 30, mb),
+		)
+		for _, key := range []tea.KeyPressMsg{keyX, keyForceX} {
+			next := press(m, key)
+			if next.confirm != nil || next.note != "daemon is a system process and cannot be quit" {
+				t.Errorf("%s: box %v, note %q", key, next.confirm, next.note)
+			}
+		}
+	})
+
+	t.Run("shows the folder of a same-named app", func(t *testing.T) {
+		m := treeModel(t, 96,
+			child(mine(10, "/Applications/Foo.app/Contents/MacOS/Foo"), 1, 2*gb),
+			child(mine(11, "/Applications/Foo.app/Contents/MacOS/other"), 10, gb),
+			child(mine(20, testHome+"/Applications/Foo.app/Contents/MacOS/Foo"), 1, mb),
+		)
+		for name, keys := range map[string][]tea.KeyPressMsg{"branch": {keyX}, "leaf": {keyRight, keyDown, keyX}} {
+			t.Run(name, func(t *testing.T) {
+				if got := boxContent(press(m, keys...)); !slices.Contains(got, "/Applications") {
+					t.Errorf("box = %q", got)
+				}
+			})
 		}
 	})
 }

@@ -33,9 +33,9 @@ type quitMark struct {
 
 // quitAction counts the results of one confirmed box, for its one note.
 type quitAction struct {
-	name    string // as in the box
-	rowName string
-	targets int
+	name       string // as in the box
+	refusedApp string // the row name of an app that refused
+	targets    int
 
 	failed, refused, gone int
 }
@@ -44,7 +44,7 @@ func (a quitAction) note() string {
 	var parts []string
 	switch {
 	case a.failed == 1 && a.refused == 1:
-		parts = append(parts, a.rowName+" did not quit. Check its window.")
+		parts = append(parts, a.refusedApp+" did not quit. Check its window.")
 	case a.failed > 0:
 		parts = append(parts, processCount(a.failed)+" did not quit")
 	}
@@ -106,6 +106,7 @@ func (m *Model) sent(msg sentMsg) {
 	case msg.err == nil && msg.reply == QuitRefused:
 		action.failed++
 		action.refused++
+		action.refusedApp = msg.app
 		stillRunning()
 	default:
 		action.failed++

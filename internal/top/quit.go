@@ -24,25 +24,28 @@ const (
 type confirmBox struct {
 	force   bool
 	item    itemKey // the line that is quit
-	row     RowKey
-	rowName string
-	all     bool   // the targets are a row of several processes
-	name    string // the row name or the process line text
-	folder  string // only where two app rows share a name
+	all     bool    // the targets are a row of several processes
+	name    string  // the row name or the process line text
+	folder  string  // only where two app rows share a name
 	targets []Proc
-	busiest string // line text of the busiest target
+	// branch is set for a tree line with processes of yours under it: the targets
+	// of a, which are the targets of y and those.
+	branch  []Proc
+	apps    map[Identity]string // the targets that are an app itself, by row name
+	busiest string              // line text of the busiest target
 }
 
 // sentMsg is the result of one send. A target that was gone before the send has
 // ErrProcessGone.
 type sentMsg struct {
 	target Proc
-	reply  int // of a quit request
+	reply  int    // of a quit request
+	app    string // the row name of a target that is an app itself
 	err    error
 	action *quitAction
 }
 
-// openConfirm handles x and X on the selected line of the grouped view.
+// openConfirm handles x and X on the selected line.
 func (m *Model) openConfirm(force bool) {
 	lines := m.lines()
 	if len(lines) == 0 {
@@ -51,29 +54,46 @@ func (m *Model) openConfirm(force bool) {
 	m.selected = m.selectedIndex(lines)
 	line := lines[m.selected]
 	m.startFollowing(line)
-	if m.tree || line.kind == hiddenLine {
+	if line.kind == hiddenLine {
 		return
+	}
+	rows := m.rowsByProcess()
+	if line.kind == treeLine {
+		line.proc = line.node.proc
+		line.row = rows[line.proc.ID]
 	}
 	if line.row.Key.System {
 		name := line.row.Name
-		if line.kind == processLine {
+		if line.kind != rowLine {
 			// The line text is a whole command line, too long for a note.
 			name = processName(line.proc)
 		}
 		m.note = printable(name) + " is a system process and cannot be quit"
 		return
 	}
-	box := &confirmBox{
-		force: force, item: line.key(), row: line.row.Key,
-		rowName: printable(line.row.Name), folder: line.row.Folder,
-	}
-	if line.kind == processLine {
-		box.name = processText(line.row, line.proc, m.cfg.Home)
-		box.targets = []Proc{line.proc}
-	} else {
-		box.name = box.rowName
+	box := &confirmBox{force: force, item: line.key(), folder: line.row.Folder}
+	if line.kind == rowLine {
+		box.name = printable(line.row.Name)
 		box.targets = slices.Clone(line.row.Procs)
 		box.all = len(box.targets) > 1
+	} else {
+		box.name = processText(line.row, line.proc, m.cfg.Home)
+		box.targets = []Proc{line.proc}
+	}
+	// What the busy line is about: with a choice, everything a would stop.
+	widest := box.targets
+	if line.kind == treeLine {
+		if branch := yoursIn(line.node); len(branch) > 1 {
+			parts := append([]string{processName(line.proc)}, folderAndArgs(line.proc, m.cfg.Home)...)
+			box.name = printable(strings.Join(parts, "  "))
+			box.branch, widest = branch, branch
+		}
+	}
+	box.apps = map[Identity]string{}
+	for _, p := range widest {
+		if row := rows[p.ID]; isAppItself(row.Key, p) {
+			box.apps[p.ID] = printable(row.Name)
+		}
 	}
 	if !force {
 		switch m.markOf(line) {
@@ -84,8 +104,33 @@ func (m *Model) openConfirm(force bool) {
 			box.force = true
 		}
 	}
-	box.busiest = processText(line.row, busiest(box.targets), m.cfg.Home)
+	top := busiest(widest)
+	box.busiest = processText(rows[top.ID], top, m.cfg.Home)
 	m.confirm = box
+}
+
+// rowsByProcess is the app row of each listed process.
+func (m Model) rowsByProcess() map[Identity]Row {
+	out := map[Identity]Row{}
+	for _, row := range m.rows {
+		for _, p := range row.Procs {
+			out[p.ID] = row
+		}
+	}
+	return out
+}
+
+// yoursIn are your processes of a node and of everything under it, whether the
+// tree shows them or not.
+func yoursIn(node *treeNode) []Proc {
+	var out []Proc
+	if node.proc.Yours {
+		out = append(out, node.proc)
+	}
+	for _, child := range node.children {
+		out = append(out, yoursIn(child)...)
+	}
+	return out
 }
 
 // confirmKey handles a key while a confirm box is open.
@@ -97,35 +142,46 @@ func (m *Model) confirmKey(key string) tea.Cmd {
 		m.confirm = nil
 		return m.readNow()
 	case "y":
-		sends := m.sends(*m.confirm)
-		m.confirm = nil
-		// The end of the freeze must not read a second time.
-		m.frozen = false
-		m.freezeID++
-		return tea.Batch(append(sends, m.readNow())...)
+		return m.confirmed(*m.confirm)
+	case "a":
+		if box := *m.confirm; box.branch != nil {
+			box.targets = box.branch
+			return m.confirmed(box)
+		}
 	}
 	return nil
+}
+
+// confirmed closes the box, sends to its targets and reads the result.
+func (m *Model) confirmed(box confirmBox) tea.Cmd {
+	sends := m.sends(box)
+	m.confirm = nil
+	// The end of the freeze must not read a second time.
+	m.frozen = false
+	m.freezeID++
+	return tea.Batch(append(sends, m.readNow())...)
 }
 
 // sends marks each process that gets something and returns one command for each.
 func (m *Model) sends(box confirmBox) []tea.Cmd {
 	targets := box.targets
-	// An app that is asked to quit ends its helpers itself.
-	apps := slices.DeleteFunc(slices.Clone(targets), func(p Proc) bool { return !isAppItself(box.row, p) })
-	if !box.force && len(apps) > 0 {
-		targets = apps
+	// An app that is asked to quit ends its helpers itself. In the tree, what is
+	// under a process is not known to be its helper.
+	if !box.force && box.item.kind != treeLine && len(box.apps) > 0 {
+		targets = slices.DeleteFunc(slices.Clone(targets), func(p Proc) bool { return box.apps[p.ID] == "" })
 	}
-	action := &quitAction{name: box.name, rowName: box.rowName, targets: len(targets)}
+	action := &quitAction{name: box.name, targets: len(targets)}
 	reader, sender := m.cfg.Reader, m.cfg.Sender
 	cmds := make([]tea.Cmd, len(targets))
 	for i, target := range targets {
 		m.mark(target.ID, box.item, action)
 		signal := func(sig syscall.Signal) (int, error) { return QuitAccepted, sender.Signal(target.ID.PID, sig) }
+		app := box.apps[target.ID]
 		var send func() (int, error)
 		switch {
 		case box.force:
 			send = func() (int, error) { return signal(syscall.SIGKILL) }
-		case len(apps) > 0:
+		case app != "":
 			send = func() (int, error) {
 				reply, err := sender.Quit(target.ID.PID)
 				if err != nil || reply != QuitNotAnApp {
@@ -150,7 +206,7 @@ func (m *Model) sends(box confirmBox) []tea.Cmd {
 				return sentMsg{target: target, err: ErrProcessGone, action: action}
 			}
 			reply, err := send()
-			return sentMsg{target: target, reply: reply, err: err, action: action}
+			return sentMsg{target: target, reply: reply, app: app, err: err, action: action}
 		}
 	}
 	return cmds
@@ -193,22 +249,30 @@ func (b confirmBox) lines(screenWidth int) []string {
 		content = append(content, dimStyle.Render(b.folder))
 	}
 
-	var memory uint64
+	widest := b.targets
+	content = append(content, "")
+	if b.branch != nil {
+		widest = b.branch
+		under := fmt.Sprintf("it and %d under it", len(b.branch)-1)
+		content = append(content,
+			choice("y", "only this process", totalMemory(b.targets), room),
+			choice("a", under, totalMemory(b.branch), room))
+	} else {
+		content = append(content, subStyle.Render(processCount(len(widest))+" · frees about "+formatMemory(totalMemory(widest))))
+	}
 	busy := 0
-	for _, p := range b.targets {
-		memory += p.Memory
+	for _, p := range widest {
 		if p.Cores >= yellowCores {
 			busy++
 		}
 	}
-	content = append(content, "", subStyle.Render(processCount(len(b.targets))+" · frees about "+formatMemory(memory)))
 	if busy > 0 {
 		verb := "is"
 		if busy > 1 {
 			verb = "are"
 		}
 		start := fmt.Sprintf("%d %s busy right now: ", busy, verb)
-		end := fmt.Sprintf(" (%.1f cores)", busiest(b.targets).Cores)
+		end := fmt.Sprintf(" (%.1f cores)", busiest(widest).Cores)
 		text := ansi.Truncate(b.busiest, max(0, room-len(start)-len(end)), "…")
 		content = append(content, yellowStyle.Render(start+text+end))
 	}
@@ -229,7 +293,24 @@ func (b confirmBox) lines(screenWidth int) []string {
 	return strings.Split(box, "\n")
 }
 
-// keys is the line of the box keys, with the confirm key as a button.
+func totalMemory(procs []Proc) uint64 {
+	var memory uint64
+	for _, p := range procs {
+		memory += p.Memory
+	}
+	return memory
+}
+
+// choice is a button for one set of targets, its memory at the right edge.
+func choice(key, text string, memory uint64, room int) string {
+	button := buttonStyle.Render(" " + key + "  " + text + " ")
+	size := formatMemory(memory)
+	gap := max(1, room-lipgloss.Width(button)-len(size))
+	return button + strings.Repeat(" ", gap) + subStyle.Render(size)
+}
+
+// keys is the line of the box keys. Without a choice, the confirm key is a button
+// on it.
 func (b confirmBox) keys() string {
 	label := "quit"
 	if b.force {
@@ -239,7 +320,10 @@ func (b confirmBox) keys() string {
 		label += " all"
 	}
 	key := lavenderStyle.Bold(true)
-	line := buttonStyle.Render(" y  "+label+" ") + "   "
+	var line string
+	if b.branch == nil {
+		line = buttonStyle.Render(" y  "+label+" ") + "   "
+	}
 	if !b.force {
 		line += key.Render("f") + subStyle.Render(" force quit") + "   "
 	}
