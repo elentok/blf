@@ -113,6 +113,19 @@ func TestQuit(t *testing.T) {
 		})
 	})
 
+	t.Run("shows the folder of a web app and a normal app of one name", func(t *testing.T) {
+		m := openedList(t,
+			listProc(mine(10, "/Applications/Mail.app/Contents/MacOS/Mail"), 2*gb, 0),
+			listProc(mine(11, "/Applications/Mail.app/Contents/MacOS/other"), gb, 0),
+			listProc(mine(20, webAppExe, webAppExe, "--bundlepath", testHome+"/Applications/Mail.app"), mb, 0),
+		)
+		for want, keys := range map[string][]tea.KeyPressMsg{"/Applications": {keyX}, "~/Applications": {keyEnd, keyX}} {
+			if got := boxContent(press(m, keys...)); len(got) < 3 || got[2] != want {
+				t.Errorf("want %s, box = %q", want, got)
+			}
+		}
+	})
+
 	t.Run("colors", func(t *testing.T) {
 		later := claude()
 		later[2].CPUTime = time.Second

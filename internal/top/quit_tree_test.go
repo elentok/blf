@@ -154,6 +154,18 @@ func TestQuitTree(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("shows the folder of a web app and a normal app of one name", func(t *testing.T) {
+		m := treeModel(t, 96,
+			child(mine(10, "/Applications/Mail.app/Contents/MacOS/Mail"), 1, 2*gb),
+			child(mine(20, webAppExe, webAppExe, "--bundlepath", testHome+"/Applications/Mail.app"), 1, mb),
+		)
+		for want, keys := range map[string][]tea.KeyPressMsg{"/Applications": {keyX}, "~/Applications": {keyEnd, keyX}} {
+			if got := boxContent(press(m, keys...)); !slices.Contains(got, want) {
+				t.Errorf("want %s, box = %q", want, got)
+			}
+		}
+	})
 }
 
 // withSelf makes blf top the process of the pid.
