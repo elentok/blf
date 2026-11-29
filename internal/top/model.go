@@ -131,22 +131,22 @@ type Model struct {
 	width  int
 	height int
 
-	loaded   bool // a read has succeeded
-	totals   Totals
-	procs    []Proc
-	grouper  grouper
-	rows     []Row // procs grouped, in screen order
-	open     map[RowKey]openLevel
-	roots    []*treeNode // procs as a tree, in screen order
-	treeOpen map[Identity]bool
-	tree     bool // the tree view shows
-	cursor        // of the view that shows
-	hidden   cursor
-	order    sortOrder
-	capacity capacity
-	baseline *cpuSample
-	cores    map[Identity]float64 // from the last CPU sample
-	busy     *float64             // busy fraction of the whole Mac, nil if unknown
+	loaded    bool // a read has succeeded
+	totals    Totals
+	procs     []Proc
+	grouper   grouper
+	rows      []Row // procs grouped, in screen order
+	rowFolds  folds[RowKey, openLevel]
+	roots     []*treeNode // procs as a tree, in screen order
+	treeFolds folds[Identity, bool]
+	tree      bool // the tree view shows
+	cursor         // of the view that shows
+	hidden    cursor
+	order     sortOrder
+	capacity  capacity
+	baseline  *cpuSample
+	cores     map[Identity]float64 // from the last CPU sample
+	busy      *float64             // busy fraction of the whole Mac, nil if unknown
 
 	reading   bool // a read runs
 	readAgain bool // another read starts when this one ends
@@ -174,11 +174,11 @@ type cursor struct {
 // it.
 func New(cfg Config) Model {
 	return Model{
-		cfg:      cfg,
-		open:     map[RowKey]openLevel{},
-		treeOpen: map[Identity]bool{},
-		marks:    map[Identity]quitMark{},
-		reading:  true,
+		cfg:       cfg,
+		rowFolds:  newFolds[RowKey](openAll),
+		treeFolds: newFolds[Identity](true),
+		marks:     map[Identity]quitMark{},
+		reading:   true,
 	}
 }
 

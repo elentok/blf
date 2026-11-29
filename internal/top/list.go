@@ -55,30 +55,14 @@ func (l listItem) key() itemKey {
 
 // openState is closed for a row with one process, whatever was kept for it.
 func (m Model) openState(row Row) openLevel {
-	switch {
-	case len(row.Procs) < 2:
-		return closedRow
-	case m.search.text == "":
-		return m.open[row.Key]
-	case m.search.closed[row.Key]:
+	if len(row.Procs) < 2 {
 		return closedRow
 	}
-	return openAll
+	return m.rowFolds.get(row.Key, m.search.filters())
 }
 
-// setOpen keeps the open state of a row, for a search apart from the usual one.
 func (m *Model) setOpen(key RowKey, level openLevel) {
-	switch {
-	case m.search.text != "":
-		if m.search.closed == nil {
-			m.search.closed = map[RowKey]bool{}
-		}
-		m.search.closed[key] = level == closedRow
-	case level == closedRow:
-		delete(m.open, key)
-	default:
-		m.open[key] = level
-	}
+	m.rowFolds.set(key, level, m.search.filters())
 }
 
 func (m Model) lines() []listItem {

@@ -241,8 +241,8 @@ func TestTree(t *testing.T) {
 		procs[2].Cwd = "/only/here"
 		m = press(treeModel(t, 96, procs...), keyTab, keySlash)
 		m = press(typeText(m, "only"), keyEnter, keyUp, keyTab)
-		if m.selected != 0 || m.followed.proc != procs[0].ID || len(m.treeOpen) != 0 {
-			t.Errorf("tree: line %d, %+v, open %v", m.selected, *m.followed, m.treeOpen)
+		if m.selected != 0 || m.followed.proc != procs[0].ID || len(m.treeFolds.kept) != 0 {
+			t.Errorf("tree: line %d, %+v, open %v", m.selected, *m.followed, m.treeFolds.kept)
 		}
 	})
 

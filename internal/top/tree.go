@@ -196,28 +196,12 @@ func (m Model) treeLines() []listItem {
 	return lines
 }
 
-// treeIsOpen says whether a parent is open. A search starts with all of them open.
 func (m Model) treeIsOpen(id Identity) bool {
-	if m.search.text != "" {
-		return !m.search.treeClosed[id]
-	}
-	return m.treeOpen[id]
+	return m.treeFolds.get(id, m.search.filters())
 }
 
-// setTreeOpen keeps the open state of a parent, for a search apart from the usual
-// one.
 func (m *Model) setTreeOpen(id Identity, open bool) {
-	switch {
-	case m.search.text != "":
-		if m.search.treeClosed == nil {
-			m.search.treeClosed = map[Identity]bool{}
-		}
-		m.search.treeClosed[id] = !open
-	case open:
-		m.treeOpen[id] = true
-	default:
-		delete(m.treeOpen, id)
-	}
+	m.treeFolds.set(id, open, m.search.filters())
 }
 
 // openTreeNode opens a parent, and the chain of single children below it, so that
@@ -278,8 +262,7 @@ func (m *Model) showInTree(key itemKey) itemKey {
 	if shown := m.searchedNodes(); shown == nil || shown[node] {
 		for up := node.parent; up != nil; up = up.parent {
 			// Both, so that the parent stays open when a search is cleared.
-			m.treeOpen[up.proc.ID] = true
-			delete(m.search.treeClosed, up.proc.ID)
+			m.treeFolds.openBoth(up.proc.ID, true)
 		}
 	}
 	return itemKey{kind: treeLine, proc: id}

@@ -13,19 +13,18 @@ import (
 type searchState struct {
 	text   string
 	typing bool
-	// closed holds the matching rows the person closed. It is apart from
-	// Model.open, which clearing the search brings back.
-	closed map[RowKey]bool
-	// treeClosed is the same for the parents of the tree and Model.treeOpen.
-	treeClosed map[Identity]bool
 }
+
+func (s searchState) filters() bool { return s.text != "" }
 
 // setSearch changes the text, which opens every matching row again.
 func (m *Model) setSearch(text string) {
 	if text == m.search.text {
 		return
 	}
-	m.search = searchState{text: text, typing: m.search.typing}
+	m.search.text = text
+	m.rowFolds.resetSearch()
+	m.treeFolds.resetSearch()
 	m.settle()
 }
 
