@@ -29,8 +29,11 @@ type confirmBox struct {
 	folder  string  // only where two app rows share a name
 	targets []Proc
 	// branch is set for a tree line with processes of yours under it: the targets
-	// of a, which are the targets of y and those.
+	// of a, which are the targets of y and those. targets is empty where the line
+	// is blf top itself.
 	branch []Proc
+	// closesSelf is set when a target is an ancestor of blf top.
+	closesSelf bool
 	// wholeBranch is set when a was chosen.
 	wholeBranch bool
 	apps        map[Identity]string // the targets that are an app itself, by row name
@@ -76,21 +79,27 @@ func (m *Model) openConfirm(force bool) {
 	box := &confirmBox{force: force, item: line.key(), folder: line.row.Folder}
 	if line.kind == rowLine {
 		box.name = printable(line.row.Name)
-		box.targets = slices.Clone(line.row.Procs)
+		box.targets = m.withoutSelf(line.row.Procs)
 		box.all = len(box.targets) > 1
 	} else {
 		box.name = processText(line.row, line.proc, m.cfg.Home)
-		box.targets = []Proc{line.proc}
+		box.targets = m.withoutSelf([]Proc{line.proc})
 	}
-	// What the busy line is about: with a choice, everything a would stop.
+	// What the busy line and the warning are about: with a choice, everything a
+	// would stop.
 	widest := box.targets
 	if line.kind == treeLine {
-		if branch := yoursIn(line.node); len(branch) > 1 {
+		if branch := m.withoutSelf(yoursIn(line.node)); len(branch) > len(box.targets) {
 			parts := append([]string{processName(line.proc)}, folderAndArgs(line.proc, m.cfg.Home)...)
 			box.name = printable(strings.Join(parts, "  "))
 			box.branch, widest = branch, branch
 		}
 	}
+	if len(widest) == 0 {
+		m.note = "Press q to close blf top"
+		return
+	}
+	box.closesSelf = m.anyAncestor(widest)
 	box.apps = map[Identity]string{}
 	for _, p := range widest {
 		if row := rows[p.ID]; isAppItself(row.Key, p) {
@@ -122,6 +131,30 @@ func (m Model) rowsByProcess() map[Identity]Row {
 	return out
 }
 
+// withoutSelf are the processes that can be a target: all but blf top's own.
+func (m Model) withoutSelf(procs []Proc) []Proc {
+	return slices.DeleteFunc(slices.Clone(procs), func(p Proc) bool { return p.ID.PID == m.cfg.SelfPID })
+}
+
+// anyAncestor says whether one of the processes is an ancestor of blf top, such
+// as its shell or terminal app.
+func (m Model) anyAncestor(procs []Proc) bool {
+	byPID := map[int]Proc{}
+	for _, p := range m.procs {
+		byPID[p.ID.PID] = p
+	}
+	seen := map[int]bool{}
+	p, listed := byPID[m.cfg.SelfPID]
+	for listed && !seen[p.ID.PID] {
+		seen[p.ID.PID] = true
+		p, listed = byPID[p.PPID]
+		if listed && slices.ContainsFunc(procs, func(target Proc) bool { return target.ID == p.ID }) {
+			return true
+		}
+	}
+	return false
+}
+
 // yoursIn are your processes of a node and of everything under it, whether the
 // tree shows them or not.
 func yoursIn(node *treeNode) []Proc {
@@ -144,7 +177,10 @@ func (m *Model) confirmKey(key string) tea.Cmd {
 		m.confirm = nil
 		return m.readNow()
 	case "y":
-		return m.confirmed(*m.confirm)
+		// A parent that is blf top itself offers only a.
+		if len(m.confirm.targets) > 0 {
+			return m.confirmed(*m.confirm)
+		}
 	case "a":
 		if box := *m.confirm; box.branch != nil {
 			box.targets, box.wholeBranch = box.branch, true
@@ -259,10 +295,12 @@ func (b confirmBox) lines(screenWidth int) []string {
 	content = append(content, "")
 	if b.branch != nil {
 		widest = b.branch
-		under := fmt.Sprintf("it and %d under it", len(b.branch)-1)
-		content = append(content,
-			choice("y", "only this process", totalMemory(b.targets), room),
-			choice("a", under, totalMemory(b.branch), room))
+		under := fmt.Sprintf("%d under it", len(b.branch))
+		if len(b.targets) > 0 {
+			content = append(content, choice("y", "only this process", totalMemory(b.targets), room))
+			under = fmt.Sprintf("it and %d under it", len(b.branch)-len(b.targets))
+		}
+		content = append(content, choice("a", under, totalMemory(b.branch), room))
 	} else {
 		content = append(content, subStyle.Render(processCount(len(widest))+" · frees about "+formatMemory(totalMemory(widest))))
 	}
@@ -281,6 +319,9 @@ func (b confirmBox) lines(screenWidth int) []string {
 		end := fmt.Sprintf(" (%.1f cores)", busiest(widest).Cores)
 		text := ansi.Truncate(b.busiest, max(0, room-len(start)-len(end)), "…")
 		content = append(content, yellowStyle.Render(start+text+end))
+	}
+	if b.closesSelf {
+		content = append(content, yellowStyle.Render("This also closes blf top"))
 	}
 	if b.force {
 		content = append(content, redStyle.Render("Unsaved work will be lost"))

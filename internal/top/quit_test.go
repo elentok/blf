@@ -878,6 +878,183 @@ func TestQuitTree(t *testing.T) {
 	})
 }
 
+// withSelf makes blf top the process of the pid.
+func withSelf(m Model, pid int) Model {
+	m.cfg.SelfPID = pid
+	return m
+}
+
+func TestQuitSelf(t *testing.T) {
+	t.Run("a row quit skips blf top, in the box too", func(t *testing.T) {
+		m := withSelf(listModel(t, claude()...), 12)
+		assertBox(t, press(m, keyForceX),
+			"",
+			"Force quit all of claude?",
+			"",
+			"2 processes · frees about 2.8 GB",
+			"Unsaved work will be lost",
+			"",
+			" y  force quit all    esc cancel",
+			"",
+		)
+		if got := sentByPid(m, keyForceX, keyY); !slices.Equal(got, []sentCall{killCall(10), killCall(11)}) {
+			t.Errorf("calls = %v", got)
+		}
+	})
+
+	t.Run("with only blf top left, only the note shows", func(t *testing.T) {
+		self := func() Process { return child(mine(20, "/opt/bin/blf"), 1, mb) }
+		tests := map[string]func(t *testing.T) Model{
+			"row": func(t *testing.T) Model { return listModel(t, self()) },
+			"process line": func(t *testing.T) Model {
+				other := child(mine(21, "/opt/bin/blf"), 1, mb/2)
+				return press(listModel(t, self(), other), keyRight, keyDown)
+			},
+			"tree leaf": func(t *testing.T) Model { return treeModel(t, 96, self()) },
+		}
+		for name, model := range tests {
+			t.Run(name, func(t *testing.T) {
+				for _, key := range []tea.KeyPressMsg{keyX, keyForceX} {
+					m, cmd := pressKey(withSelf(model(t), 20), key)
+					if m.confirm != nil || cmd != nil {
+						t.Errorf("%s: box %+v", key, m.confirm)
+					}
+					assertBottom(t, m, "Press q to close blf top")
+				}
+			})
+		}
+	})
+
+	t.Run("a branch leaves blf top out of the count and memory", func(t *testing.T) {
+		m := withSelf(treeModel(t, 96, claudeTree()...), 12)
+		assertBox(t, press(m, keyX),
+			"",
+			"Quit claude?",
+			"",
+			" y  only this process                           2.0 GB",
+			" a  it and 2 under it                           2.8 GB",
+			"This also closes blf top",
+			"",
+			"f force quit   esc cancel",
+			"",
+		)
+		if got := sentByPid(m, keyX, keyA); !slices.Equal(got, []sentCall{quitCall(10), termCall(11), termCall(14)}) {
+			t.Errorf("calls = %v", got)
+		}
+	})
+
+	t.Run("a parent that is blf top offers only a", func(t *testing.T) {
+		m := withSelf(treeModel(t, 96, claudeTree()...), 10)
+		assertBox(t, press(m, keyX),
+			"",
+			"Quit claude?",
+			"",
+			" a  3 under it                                  1.1 GB",
+			"",
+			"f force quit   esc cancel",
+			"",
+		)
+		ignored, cmd := pressKey(press(m, keyX), keyY)
+		if ignored.confirm == nil || cmd != nil {
+			t.Errorf("y: box %+v", ignored.confirm)
+		}
+		if got := sentByPid(m, keyX, keyY, keyA); !slices.Equal(got, []sentCall{termCall(11), termCall(12), termCall(14)}) {
+			t.Errorf("calls = %v", got)
+		}
+	})
+
+	t.Run("a parent that is blf top with one process under it offers it", func(t *testing.T) {
+		m := withSelf(treeModel(t, 96,
+			child(mine(20, "/opt/bin/blf"), 1, mb),
+			child(mine(21, "/opt/bin/under"), 20, mb),
+		), 20)
+		if got := sentByPid(m, keyX, keyY, keyA); !slices.Equal(got, []sentCall{termCall(21)}) {
+			t.Errorf("calls = %v", got)
+		}
+	})
+
+	t.Run("a parent with only blf top under it gets the leaf box", func(t *testing.T) {
+		m := withSelf(treeModel(t, 96,
+			child(mine(20, "/opt/bin/worker"), 1, 200*mb),
+			child(mine(21, "/opt/bin/blf"), 20, mb),
+		), 21)
+		assertBox(t, press(m, keyX),
+			"", "Quit worker?", "", "1 process · frees about 200 MB",
+			"This also closes blf top", "",
+			" y  quit    f force quit   esc cancel", "")
+		if got := sentByPid(m, keyX, keyA, keyY); !slices.Equal(got, []sentCall{termCall(20)}) {
+			t.Errorf("calls = %v", got)
+		}
+	})
+
+	// terminal is a terminal with a shell that runs blf top, and another terminal.
+	terminal := func() []Process {
+		return []Process{
+			child(mine(10, "/opt/bin/term"), 1, 400*mb),
+			child(mine(11, "/bin/zsh"), 10, 20*mb),
+			child(mine(12, "/opt/bin/blf"), 11, 10*mb),
+			child(mine(30, "/opt/bin/other"), 1, mb),
+		}
+	}
+	const warning = "This also closes blf top"
+
+	t.Run("warns when a target is an ancestor", func(t *testing.T) {
+		tests := []struct {
+			name string
+			keys []tea.KeyPressMsg
+			want bool
+		}{
+			{"the terminal", []tea.KeyPressMsg{keyX}, true},
+			{"the shell", []tea.KeyPressMsg{keyRight, keyDown, keyX}, true},
+			{"another terminal", []tea.KeyPressMsg{keyDown, keyX}, false},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				m := press(withSelf(treeModel(t, 96, terminal()...), 12), tt.keys...)
+				if m.confirm == nil {
+					t.Fatalf("no box, note %q", m.note)
+				}
+				if got := slices.Contains(boxContent(m), warning); got != tt.want {
+					t.Errorf("box = %q", boxContent(m))
+				}
+			})
+		}
+	})
+
+	t.Run("the warning is yellow, between the busy line and the lost work", func(t *testing.T) {
+		m := withSelf(treeModelWithCPU(t, map[int]float64{11: 0.5}, terminal()...), 12)
+		m = press(m, keyForceX)
+		assertBox(t, m,
+			"",
+			"Force quit term?",
+			"",
+			" y  only this process                           400 MB",
+			" a  it and 1 under it                           420 MB",
+			"1 is busy right now: zsh (0.5 cores)",
+			warning,
+			"Unsaved work will be lost",
+			"",
+			"esc cancel",
+			"",
+		)
+		if got := strings.Join(m.confirm.lines(96), "\n"); !strings.Contains(got, yellowStyle.Render(warning)) {
+			t.Errorf("box = %q", got)
+		}
+	})
+
+	t.Run("a loop of parents ends", func(t *testing.T) {
+		procs := []Process{
+			child(mine(11, "/bin/zsh"), 12, 20*mb),
+			child(mine(12, "/opt/bin/blf"), 11, 10*mb),
+			child(mine(30, "/opt/bin/other"), 1, 400*mb),
+		}
+		m := press(withSelf(listModel(t, procs...), 12), keyX)
+		if m.confirm == nil || slices.Contains(boxContent(m), warning) {
+			t.Errorf("box = %q", boxContent(m))
+		}
+	})
+}
+
 // quitTree presses the keys, confirms with the last one and delivers the results.
 func quitTree(m Model, keys ...tea.KeyPressMsg) Model {
 	last := len(keys) - 1
