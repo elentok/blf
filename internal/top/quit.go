@@ -1,6 +1,7 @@
 package top
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -22,7 +23,9 @@ const (
 // it stops is what it listed.
 type confirmBox struct {
 	force   bool
+	item    itemKey // the line that is quit
 	row     RowKey
+	rowName string
 	all     bool   // the targets are a row of several processes
 	name    string // the row name or the process line text
 	folder  string // only where two app rows share a name
@@ -36,6 +39,7 @@ type sentMsg struct {
 	target Proc
 	reply  int // of a quit request
 	err    error
+	action *quitAction
 }
 
 // openConfirm handles x and X on the selected line of the grouped view.
@@ -47,17 +51,38 @@ func (m *Model) openConfirm(force bool) {
 	m.selected = m.selectedIndex(lines)
 	line := lines[m.selected]
 	m.startFollowing(line)
-	if m.tree || line.kind == hiddenLine || line.row.Key.System {
+	if m.tree || line.kind == hiddenLine {
 		return
 	}
-	box := &confirmBox{force: force, row: line.row.Key, folder: line.row.Folder}
+	if line.row.Key.System {
+		name := line.row.Name
+		if line.kind == processLine {
+			// The line text is a whole command line, too long for a note.
+			name = processName(line.proc)
+		}
+		m.note = printable(name) + " is a system process and cannot be quit"
+		return
+	}
+	box := &confirmBox{
+		force: force, item: line.key(), row: line.row.Key,
+		rowName: printable(line.row.Name), folder: line.row.Folder,
+	}
 	if line.kind == processLine {
 		box.name = processText(line.row, line.proc, m.cfg.Home)
 		box.targets = []Proc{line.proc}
 	} else {
-		box.name = printable(line.row.Name)
+		box.name = box.rowName
 		box.targets = slices.Clone(line.row.Procs)
 		box.all = len(box.targets) > 1
+	}
+	if !force {
+		switch m.markOf(line) {
+		case quittingMark:
+			m.note = box.name + " is already quitting"
+			return
+		case stillRunningMark:
+			box.force = true
+		}
 	}
 	box.busiest = processText(line.row, busiest(box.targets), m.cfg.Home)
 	m.confirm = box
@@ -82,39 +107,53 @@ func (m *Model) confirmKey(key string) tea.Cmd {
 	return nil
 }
 
-// sends are one command for each process that gets something.
-func (m Model) sends(box confirmBox) []tea.Cmd {
+// sends marks each process that gets something and returns one command for each.
+func (m *Model) sends(box confirmBox) []tea.Cmd {
 	targets := box.targets
 	// An app that is asked to quit ends its helpers itself.
 	apps := slices.DeleteFunc(slices.Clone(targets), func(p Proc) bool { return !isAppItself(box.row, p) })
 	if !box.force && len(apps) > 0 {
 		targets = apps
 	}
+	action := &quitAction{name: box.name, rowName: box.rowName, targets: len(targets)}
+	reader, sender := m.cfg.Reader, m.cfg.Sender
 	cmds := make([]tea.Cmd, len(targets))
 	for i, target := range targets {
+		m.mark(target.ID, box.item, action)
+		signal := func(sig syscall.Signal) (int, error) { return QuitAccepted, sender.Signal(target.ID.PID, sig) }
 		var send func() (int, error)
 		switch {
 		case box.force:
-			send = m.signal(target.ID.PID, syscall.SIGKILL)
+			send = func() (int, error) { return signal(syscall.SIGKILL) }
 		case len(apps) > 0:
-			send = func() (int, error) { return m.cfg.Sender.Quit(target.ID.PID) }
+			send = func() (int, error) {
+				reply, err := sender.Quit(target.ID.PID)
+				if err != nil || reply != QuitNotAnApp {
+					return reply, err
+				}
+				// The request took time, so the pid is checked again.
+				if !reader.Alive(target.ID) {
+					return QuitAccepted, nil
+				}
+				reply, err = signal(syscall.SIGTERM)
+				if errors.Is(err, ErrProcessGone) {
+					err = nil
+				}
+				return reply, err
+			}
 		default:
-			send = m.signal(target.ID.PID, syscall.SIGTERM)
+			send = func() (int, error) { return signal(syscall.SIGTERM) }
 		}
 		cmds[i] = func() tea.Msg {
 			// The pid may belong to another process by now.
-			if !m.cfg.Reader.Alive(target.ID) {
-				return sentMsg{target: target, err: ErrProcessGone}
+			if !reader.Alive(target.ID) {
+				return sentMsg{target: target, err: ErrProcessGone, action: action}
 			}
 			reply, err := send()
-			return sentMsg{target: target, reply: reply, err: err}
+			return sentMsg{target: target, reply: reply, err: err, action: action}
 		}
 	}
 	return cmds
-}
-
-func (m Model) signal(pid int, sig syscall.Signal) func() (int, error) {
-	return func() (int, error) { return 0, m.cfg.Sender.Signal(pid, sig) }
 }
 
 // isAppItself says whether p is the app of the row, not one of its helpers: its
@@ -162,11 +201,7 @@ func (b confirmBox) lines(screenWidth int) []string {
 			busy++
 		}
 	}
-	count := "1 process"
-	if n := len(b.targets); n > 1 {
-		count = fmt.Sprintf("%d processes", n)
-	}
-	content = append(content, "", subStyle.Render(count+" · frees about "+formatMemory(memory)))
+	content = append(content, "", subStyle.Render(processCount(len(b.targets))+" · frees about "+formatMemory(memory)))
 	if busy > 0 {
 		verb := "is"
 		if busy > 1 {

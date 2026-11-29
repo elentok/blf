@@ -173,7 +173,7 @@ func (m Model) list() (out []string, selectedLine int) {
 		if line.kind == rowLine && i > 0 {
 			out = append(out, "")
 		}
-		w := lineWriter{selected: i == selected}
+		w := lineWriter{selected: i == selected, mark: m.markOf(line)}
 		if w.selected {
 			selectedLine = len(out)
 		}
@@ -195,7 +195,8 @@ func (m Model) list() (out []string, selectedLine int) {
 type lineWriter struct {
 	strings.Builder
 	selected              bool
-	boldMemory, boldCores bool // app rows and tree lines only
+	boldMemory, boldCores bool     // app rows and tree lines only
+	mark                  markKind // replaces the note of the line
 }
 
 func (w *lineWriter) on(style lipgloss.Style) lipgloss.Style {
@@ -239,8 +240,9 @@ func (w *lineWriter) writeLine(line listItem, level openLevel, width int, bigges
 			note = line.row.OpenNote
 		}
 		used := lipgloss.Width(arrow + name + count)
+		note, noteStyle := w.mark.replace(note)
 		note = cutNote(note, width-used)
-		w.add(dimStyle, note)
+		w.add(noteStyle, note)
 		w.space(width - used - lipgloss.Width(note))
 		w.numbers(textStyle, lavenderStyle, line.row.Memory, biggest, line.row.Cores, line.row.CPUKnown)
 	case processLine:
@@ -281,6 +283,7 @@ func (w *lineWriter) label(last bool, style lipgloss.Style, text, note string, w
 	guide = ansi.Truncate(guide, width-indent, "")
 	room := width - indent - lipgloss.Width(guide)
 	first, _, _ := strings.Cut(text, "  ")
+	note, noteStyle := w.mark.replace(note)
 	textRoom := room
 	if note != "" {
 		textRoom = max(room-lipgloss.Width("  "+note), min(room, lipgloss.Width(first)))
@@ -290,7 +293,7 @@ func (w *lineWriter) label(last bool, style lipgloss.Style, text, note string, w
 	w.space(indent)
 	w.add(guideStyle, guide)
 	w.add(style, text)
-	w.add(dimStyle, note)
+	w.add(noteStyle, note)
 	w.space(room - lipgloss.Width(text+note))
 }
 

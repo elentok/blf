@@ -3,6 +3,8 @@ package top
 import (
 	"testing"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestSystemRows(t *testing.T) {
@@ -38,4 +40,18 @@ func TestSystemRows(t *testing.T) {
 		listLine("  ", "    ├ /usr/libexec/sync --all  system", "200 MB", 11, "0.4"),
 		listLine("  ", "    └ sync  system", "100 MB", 5, "0.1"),
 	)
+
+	t.Run("x and X only note that it cannot be quit", func(t *testing.T) {
+		for line, index := range map[string]int{"row": 1, "process line": 2} {
+			for _, key := range []tea.KeyPressMsg{keyX, keyForceX} {
+				got, cmd := pressKey(selectLine(m, index), key)
+				if got.confirm != nil || cmd != nil || len(sentCalls(got)) > 0 {
+					t.Errorf("%s %s: box %v, calls %v", line, key, got.confirm, sentCalls(got))
+				}
+				if note := bottomLine(t, got); note != "sync is a system process and cannot be quit" {
+					t.Errorf("%s %s: note = %q", line, key, note)
+				}
+			}
+		}
+	})
 }

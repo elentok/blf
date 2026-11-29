@@ -93,6 +93,298 @@ func quitCall(pid int) sentCall { return sentCall{kind: "quit", pid: pid} }
 func termCall(pid int) sentCall { return sentCall{kind: "signal", pid: pid, sig: syscall.SIGTERM} }
 func killCall(pid int) sentCall { return sentCall{kind: "signal", pid: pid, sig: syscall.SIGKILL} }
 
+// answered presses y and gives the model the results of the sends.
+func answered(m Model) Model {
+	m, cmd := pressKey(m, keyY)
+	for _, msg := range runAll(cmd) {
+		if sent, ok := msg.(sentMsg); ok {
+			next, _ := m.Update(sent)
+			m = next.(Model)
+		}
+	}
+	return m
+}
+
+// readAfter delivers a read of the processes after the wait.
+func readAfter(t *testing.T, m Model, wait time.Duration, procs ...Process) Model {
+	t.Helper()
+	reader := m.cfg.Reader.(*fakeReader)
+	// The read that y starts may have run past the end of the script.
+	played := append(reader.script, make([]fakeRead, reader.reads)...)[:reader.reads]
+	reader.script = append(played, fakeRead{snap: processes(procs...)})
+	m.cfg.Clock.(*fakeClock).Advance(wait)
+	return deliverRead(t, m)
+}
+
+// assertMarks compares the list lines that have a mark.
+func assertMarks(t *testing.T, m Model, want ...string) {
+	t.Helper()
+	var got []string
+	for _, line := range nameColumns(m) {
+		if strings.Contains(line, "quitting…") || strings.Contains(line, "still running") {
+			got = append(got, line)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("marked lines = %q, want %q\nscreen:\n%s", got, want, screenText(m))
+	}
+}
+
+func TestQuitReplies(t *testing.T) {
+	const refusal = "claude did not quit. Check its window."
+	tests := []struct {
+		name       string
+		reply      int
+		err        error
+		note, mark string
+	}{
+		{"accepted", QuitAccepted, nil, "", "▸ claude  3  quitting…"},
+		{"refused", QuitRefused, nil, refusal, "▸ claude  3  still running"},
+		{"no answer", QuitNoAnswer, nil, "", "▸ claude  3  still running"},
+		{"another code", -50, nil, "1 process did not quit", ""},
+		{"a sender error", QuitAccepted, errors.New("failed"), "1 process did not quit", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := press(listModel(t, claude()...), keyX)
+			sender := m.cfg.Sender.(*fakeSender)
+			sender.replies = map[int]int{10: tt.reply}
+			sender.quitErrs = map[int]error{10: tt.err}
+			m = answered(m)
+			if m.note != tt.note {
+				t.Errorf("note = %q, want %q", m.note, tt.note)
+			}
+			if got := bottomLine(t, m); tt.note != "" && got != tt.note {
+				t.Errorf("bottom line = %q, want %q", got, tt.note)
+			}
+			if tt.mark == "" {
+				assertMarks(t, m)
+			} else {
+				assertMarks(t, m, tt.mark)
+			}
+			if want := []sentCall{quitCall(10)}; !slices.Equal(sentCalls(m), want) {
+				t.Errorf("calls = %v, want %v", sentCalls(m), want)
+			}
+		})
+	}
+
+	t.Run("not an app gets SIGTERM", func(t *testing.T) {
+		m := press(listModel(t, claude()...), keyX)
+		m.cfg.Sender.(*fakeSender).replies = map[int]int{10: QuitNotAnApp}
+		m = answered(m)
+		if want := []sentCall{quitCall(10), termCall(10)}; !slices.Equal(sentCalls(m), want) || m.note != "" {
+			t.Errorf("calls = %v, note %q", sentCalls(m), m.note)
+		}
+		assertMarks(t, m, "▸ claude  3  quitting…")
+	})
+
+	t.Run("not an app that ended meanwhile is a success", func(t *testing.T) {
+		m := press(listModel(t, claude()...), keyX)
+		sender := m.cfg.Sender.(*fakeSender)
+		sender.replies = map[int]int{10: QuitNotAnApp}
+		reader := m.cfg.Reader.(*fakeReader)
+		// The process ends while the quit request runs.
+		sender.onQuit = func() { reader.dead = map[Identity]bool{claude()[0].ID: true} }
+		m = answered(m)
+		if want := []sentCall{quitCall(10)}; !slices.Equal(sentCalls(m), want) || m.note != "" {
+			t.Errorf("calls = %v, note %q", sentCalls(m), m.note)
+		}
+	})
+}
+
+func TestQuitMarks(t *testing.T) {
+	t.Run("a quit row marks its row and the signalled line", func(t *testing.T) {
+		m := press(answered(press(listModel(t, claude()...), keyX)), keyRight)
+		assertMarks(t, m, "▾ claude  3  quitting…", "    ├ claude  quitting…")
+	})
+
+	t.Run("still running at the first read after 5 seconds", func(t *testing.T) {
+		m := answered(press(listModel(t, claude()...), keyX))
+		m = readAfter(t, m, 5*time.Second-time.Millisecond, claude()...)
+		assertMarks(t, m, "▸ claude  3  quitting…")
+		m.cfg.Clock.(*fakeClock).Advance(time.Minute)
+		assertMarks(t, m, "▸ claude  3  quitting…")
+		m = readAfter(t, m, 0, claude()...)
+		assertMarks(t, m, "▸ claude  3  still running")
+		if want := fg("#f9e2af").Background(trackStyle.GetForeground()).Render("  still running"); !strings.Contains(m.View().Content, want) {
+			t.Errorf("missing %q in %q", want, m.View().Content)
+		}
+		for _, timer := range m.cfg.Clock.(*fakeClock).timers {
+			switch timer.msg.(type) {
+			case refreshMsg, thawMsg:
+			default:
+				t.Errorf("timer for %T", timer.msg)
+			}
+		}
+	})
+
+	t.Run("marks go with the processes", func(t *testing.T) {
+		m := answered(press(listModel(t, claude()...), keyX))
+		// The signalled process is gone, so the row has no mark left.
+		m = readAfter(t, m, time.Second, claude()[1:]...)
+		assertMarks(t, m)
+		// The same identity again gets none either.
+		assertMarks(t, readAfter(t, m, time.Second, claude()...))
+	})
+
+	t.Run("a reused pid gets no mark", func(t *testing.T) {
+		m := answered(press(listModel(t, program(10, "tool", mb)), keyX))
+		reused := program(10, "tool", mb)
+		reused.ID.Start++
+		assertMarks(t, readAfter(t, m, time.Second, reused))
+	})
+
+	t.Run("a quit line never marks its row", func(t *testing.T) {
+		m := answered(press(openedList(t, claude()...), keyDown, keyDown, keyX))
+		assertMarks(t, m, "    ├ Helper  quitting…")
+	})
+
+	t.Run("the line left alone in its row keeps its mark", func(t *testing.T) {
+		m := answered(press(openedList(t, claude()...), keyDown, keyDown, keyX))
+		// The row line stands for its one process now.
+		assertMarks(t, readAfter(t, m, time.Second, claude()[1]), "  claude  quitting…")
+	})
+
+	t.Run("a mark replaces the folder note", func(t *testing.T) {
+		m := openedList(t,
+			listProc(mine(10, "/Applications/Foo.app/Contents/MacOS/Foo"), 2*gb, 0),
+			listProc(mine(20, testHome+"/Applications/Foo.app/Contents/MacOS/Foo"), mb, 0),
+		)
+		assertMarks(t, answered(press(m, keyX)), "  Foo  quitting…")
+	})
+
+	t.Run("still running wins", func(t *testing.T) {
+		two := append(claude(), listProc(mine(13, claudeApp), mb, 0))
+		m := press(listModel(t, two...), keyX)
+		m.cfg.Sender.(*fakeSender).replies = map[int]int{13: QuitNoAnswer}
+		assertMarks(t, answered(m), "▸ claude  4  still running")
+	})
+}
+
+func TestQuitAgain(t *testing.T) {
+	// stuck is a claude row that was quit and refused, opened.
+	stuck := func(t *testing.T) Model {
+		m := press(listModel(t, claude()...), keyX)
+		m.cfg.Sender.(*fakeSender).replies = map[int]int{10: QuitRefused}
+		return press(answered(m), keyRight)
+	}
+	forced := []string{"", "Force quit all of claude?", "", "3 processes · frees about 3.0 GB",
+		"Unsaved work will be lost", "", " y  force quit all    esc cancel", ""}
+
+	t.Run("x on a still running row forces", func(t *testing.T) {
+		assertBox(t, press(stuck(t), keyX), forced...)
+	})
+
+	t.Run("x on a still running line forces that line", func(t *testing.T) {
+		m := press(stuck(t), keyDown, keyX)
+		if m.confirm == nil || !m.confirm.force || len(m.confirm.targets) != 1 {
+			t.Errorf("box = %+v", m.confirm)
+		}
+	})
+
+	t.Run("x on a quitting item only notes it", func(t *testing.T) {
+		m := answered(press(listModel(t, claude()...), keyX))
+		calls := len(sentCalls(m))
+		m, cmd := pressKey(m, keyX)
+		if m.confirm != nil || cmd != nil || len(sentCalls(m)) != calls {
+			t.Errorf("box %+v, calls %v", m.confirm, sentCalls(m))
+		}
+		if got := bottomLine(t, m); got != "claude is already quitting" {
+			t.Errorf("note = %q", got)
+		}
+		assertBox(t, press(m, keyForceX), forced...)
+	})
+
+	t.Run("a marked line leaves its row and siblings alone", func(t *testing.T) {
+		for name, keys := range map[string][]tea.KeyPressMsg{"row": {keyUp, keyUp}, "sibling": {keyUp}} {
+			for _, wait := range []time.Duration{0, time.Minute} {
+				m := answered(press(openedList(t, claude()...), keyDown, keyDown, keyX))
+				m = readAfter(t, m, wait, claude()...)
+				m = press(m, append(keys, keyX)...)
+				if m.confirm == nil || m.confirm.force {
+					t.Errorf("%s after %s: box = %+v", name, wait, m.confirm)
+				}
+			}
+		}
+	})
+
+	t.Run("a line quit again keeps the row mark", func(t *testing.T) {
+		m := answered(press(stuck(t), keyDown, keyForceX))
+		assertMarks(t, m, "▾ claude  3  quitting…", "    ├ claude  quitting…")
+	})
+}
+
+func TestQuitFailureNotes(t *testing.T) {
+	t.Run("one gone target is named", func(t *testing.T) {
+		m := press(listModel(t, program(10, "tool", mb)), keyX)
+		m.cfg.Reader.(*fakeReader).dead = map[Identity]bool{program(10, "tool", mb).ID: true}
+		m = answered(m)
+		if got := bottomLine(t, m); got != "tool was already gone" {
+			t.Errorf("note = %q", got)
+		}
+		assertMarks(t, m)
+	})
+
+	tests := []struct {
+		name string
+		errs map[int]error
+		note string
+	}{
+		{"one of three gone", map[int]error{11: ErrProcessGone}, "1 process was already gone"},
+		{"all gone", map[int]error{10: ErrProcessGone, 11: ErrProcessGone, 12: ErrProcessGone},
+			"3 processes were already gone"},
+		{"two failed", map[int]error{10: errors.New("no"), 12: errors.New("no")}, "2 processes did not quit"},
+		{"failed and gone", map[int]error{10: errors.New("no"), 11: ErrProcessGone},
+			"1 process did not quit · 1 process was already gone"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := press(listModel(t, claude()...), keyForceX)
+			m.cfg.Sender.(*fakeSender).signalErrs = tt.errs
+			m = answered(m)
+			if m.note != tt.note {
+				t.Errorf("note = %q, want %q", m.note, tt.note)
+			}
+			if want := []sentCall{killCall(10), killCall(11), killCall(12)}; !slices.Equal(sentCalls(m), want) {
+				t.Errorf("calls = %v", sentCalls(m))
+			}
+		})
+	}
+
+	t.Run("a refusal among other failures is counted", func(t *testing.T) {
+		two := append(claude(), listProc(mine(13, claudeApp), mb, 0))
+		m := press(listModel(t, two...), keyX)
+		m.cfg.Sender.(*fakeSender).replies = map[int]int{10: QuitRefused, 13: -50}
+		if m = answered(m); m.note != "2 processes did not quit" {
+			t.Errorf("note = %q", m.note)
+		}
+	})
+
+	t.Run("a note waits for the end of a typed search and goes on a key", func(t *testing.T) {
+		m := press(listModel(t, claude()...), keyX)
+		m.cfg.Sender.(*fakeSender).replies = map[int]int{10: QuitRefused}
+		m, cmd := pressKey(m, keyY)
+		m = press(m, keySlash)
+		for _, msg := range runAll(cmd) {
+			if sent, ok := msg.(sentMsg); ok {
+				next, _ := m.Update(sent)
+				m = next.(Model)
+			}
+		}
+		const note = "claude did not quit. Check its window."
+		if got := bottomLine(t, m); got == note {
+			t.Errorf("note shows during the search")
+		}
+		m = press(m, keyEnter)
+		if got := bottomLine(t, m); got != note {
+			t.Errorf("note after enter = %q", got)
+		}
+		if m = press(m, keyHelp); m.note != "" || !m.help {
+			t.Errorf("note %q, help %v", m.note, m.help)
+		}
+	})
+}
+
 func TestQuit(t *testing.T) {
 	t.Run("the quit box of an app row", func(t *testing.T) {
 		m := press(listModel(t, claude()...), keyX)

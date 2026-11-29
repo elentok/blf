@@ -160,6 +160,7 @@ type Model struct {
 	search  searchState
 	help    bool        // the help box is open
 	confirm *confirmBox // the open confirm box, nil if none
+	marks   map[Identity]quitMark
 }
 
 // cursor is where one view is: each view keeps its own.
@@ -172,7 +173,13 @@ type cursor struct {
 // New returns a model whose first read counts as running, because Init starts
 // it.
 func New(cfg Config) Model {
-	return Model{cfg: cfg, open: map[RowKey]openLevel{}, treeOpen: map[Identity]bool{}, reading: true}
+	return Model{
+		cfg:      cfg,
+		open:     map[RowKey]openLevel{},
+		treeOpen: map[Identity]bool{},
+		marks:    map[Identity]quitMark{},
+		reading:  true,
+	}
 }
 
 // Run shows the model full screen until the user quits.
@@ -219,6 +226,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case readMsg:
 		cmd = m.finishRead(msg)
+	case sentMsg:
+		m.sent(msg)
 	}
 	return m, cmd
 }
@@ -233,10 +242,10 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	if m.search.typing {
 		return m.typeKey(msg)
 	}
+	m.note = ""
 	if m.confirm != nil {
 		return m.confirmKey(key)
 	}
-	m.note = ""
 	switch {
 	case key == "q":
 		return tea.Quit
@@ -274,6 +283,7 @@ func (m *Model) apply(start time.Time, snap Snapshot) {
 		m.sample(start, snap)
 	}
 	m.loaded = true
+	m.updateMarks(start, snap.Processes)
 	m.totals = snap.Totals
 	m.procs = make([]Proc, len(snap.Processes))
 	for i, p := range snap.Processes {

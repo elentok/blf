@@ -49,6 +49,7 @@ type fakeSender struct {
 	signalErrs map[int]error // by pid
 	replies    map[int]int   // quit replies by pid
 	quitErrs   map[int]error // by pid
+	onQuit     func()        // runs during a quit request, if set
 }
 
 func (s *fakeSender) Signal(pid int, sig syscall.Signal) error {
@@ -58,6 +59,9 @@ func (s *fakeSender) Signal(pid int, sig syscall.Signal) error {
 
 func (s *fakeSender) Quit(pid int) (int, error) {
 	s.calls = append(s.calls, sentCall{kind: "quit", pid: pid})
+	if s.onQuit != nil {
+		s.onQuit()
+	}
 	return s.replies[pid], s.quitErrs[pid]
 }
 
