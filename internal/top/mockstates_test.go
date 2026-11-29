@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -125,6 +126,96 @@ func groupedModel(t *testing.T) Model {
 	return m
 }
 
+// treeMockModel has the processes of the tree mock in the tree view, in memory
+// order, with all parents closed.
+func treeMockModel(t *testing.T) Model {
+	t.Helper()
+	// The ticks give the mock's busy share of the whole Mac.
+	first, second := headerData(1000, 1000), headerData(1043, 1057)
+	pid := 100
+	// add appends a process under parent, with memory in MB, and returns its pid.
+	add := func(parent int, p Proc, memory uint64, cores float64) int {
+		pid++
+		p.ID = Identity{PID: pid, Start: int64(pid)}
+		p.PPID = parent
+		first.Processes = append(first.Processes, listProc(p, memory*mb, 0))
+		used := time.Duration(cores * float64(2*time.Second))
+		second.Processes = append(second.Processes, listProc(p, memory*mb, used))
+		return pid
+	}
+	run := func(parent int, memory uint64, cores float64, path string, args ...string) int {
+		return add(parent, mine(0, path, append([]string{path}, args...)...), memory, cores)
+	}
+	shell := func(parent int, memory uint64, folder string) int {
+		p := mine(0, "/bin/fish", "fish")
+		// Notes are made on a read, before a test can set the home folder.
+		p.Cwd = "~" + folder
+		return add(parent, p, memory, 0)
+	}
+
+	kittyPID := run(1, 382, 0.2, kitty)
+	dev := shell(kittyPID, 14, "/dev/blf")
+	claude := run(dev, 647, 0.4, "/opt/bin/claude", "fix login test")
+	zsh := run(claude, 6, 0, "/bin/zsh", "-c", "go test ./...")
+	goTest := run(zsh, 210, 0.3, "/opt/bin/go", "test", "./...")
+	run(goTest, 340, 0.9, "/opt/bin/compile", "internal/top")
+	run(goTest, 290, 0.8, "/opt/bin/compile", "internal/launcher")
+	run(claude, 310, 0.1, "/opt/bin/node", "vite")
+	run(claude, 180, 0, "/opt/bin/gopls", "mcp")
+	gxShell := shell(kittyPID, 12, "/dev/gx")
+	run(gxShell, 459, 0.1, "/opt/bin/claude", "blf top design")
+	notes := shell(kittyPID, 11, "/notes")
+	run(notes, 96, 0, "/opt/bin/nvim", "todo.md")
+
+	gx := run(1, 253, 0.2, "/opt/bin/gx", "server")
+	for _, session := range []struct {
+		memory uint64
+		args   []string
+	}{
+		{437, []string{"gx queue"}},
+		{397, []string{"resume 0f721e1e"}},
+		{349, []string{"resume d0c6777d"}},
+		{319, []string{"resume 05fd858f"}},
+	} {
+		run(gx, session.memory, 0, "/opt/bin/claude", session.args...)
+	}
+
+	run(1, 1434, 1.7, "/opt/bin/mediaanalysisd")
+	run(1, 412, 0.1, "/opt/bin/Safari Web Content", "github.com")
+	spotify := run(1, 165, 0.1, "/opt/bin/Spotify")
+	for _, helper := range []string{"#1", "#2", "#3", "#4"} {
+		run(spotify, 64, 0, "/opt/bin/Spotify Helper", helper)
+	}
+	run(1, 288, 0, "/opt/bin/Safari Web Content", "news.ycombinator.com")
+	add(1, system(0, "/opt/bin/WindowServer"), 262, 0.3)
+	run(1, 208, 0, "/opt/bin/Safari")
+	run(1, 100, 0, "/opt/bin/corespotlightd")
+	add(1, system(0, "/opt/bin/kernel_task"), 71, 0.2)
+	run(1, 54, 0, "/opt/bin/loginwindow")
+	run(1, 40, 0, "/opt/bin/UASharedPasteboard")
+
+	return press(twoReads(t, first, second), keyTab, keyS, keyS)
+}
+
+// openBranches opens kitty, its first shell and claude, and then gx, and goes back
+// to claude.
+func openBranches(t *testing.T) Model {
+	t.Helper()
+	m := press(treeMockModel(t), keyRight, keyDown, keyRight, keyDown, keyRight)
+	m = press(m, slices.Repeat([]tea.KeyPressMsg{keyDown}, 6)...)
+	m = press(m, keyRight)
+	return press(m, slices.Repeat([]tea.KeyPressMsg{keyUp}, 6)...)
+}
+
+// openLongChain opens the way down to the compile processes at 60 columns, and
+// goes back to claude.
+func openLongChain(t *testing.T) Model {
+	t.Helper()
+	m := press(treeMockModel(t), keyRight, keyDown, keyRight, keyDown, keyRight,
+		keyDown, keyRight, keyDown, keyRight, keyUp, keyUp)
+	return resize(m, 60, 30)
+}
+
 // writeFrame keeps the frame after the test, for a comparison with the mock.
 func writeFrame(t *testing.T, name, frame string) {
 	t.Helper()
@@ -235,6 +326,20 @@ func TestMockStates(t *testing.T) {
 		help += key("?", "help")
 		check("help line", 29, help+onBaseBlank(96-ansi.StringWidth(help)))
 	})
+
+	for name, build := range map[string]func(*testing.T) Model{
+		"top-tree-closed":       treeMockModel,
+		"top-tree-open":         openBranches,
+		"top-tree-narrow-chain": openLongChain,
+		"top-tree-quit": func(t *testing.T) Model {
+			m, _ := pressKey(openBranches(t), keyX)
+			return m
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeFrame(t, name, build(t).View().Content)
+		})
+	}
 
 	t.Run("top-grouped-quit", func(t *testing.T) {
 		before := groupedModel(t)
