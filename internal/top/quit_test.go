@@ -191,6 +191,17 @@ func TestQuitReplies(t *testing.T) {
 		assertMarks(t, m, "▸ claude  3  quitting…")
 	})
 
+	t.Run("not an app that is gone at the SIGTERM is a success", func(t *testing.T) {
+		m := press(listModel(t, claude()...), keyX)
+		sender := m.cfg.Sender.(*fakeSender)
+		sender.replies = map[int]int{10: QuitNotAnApp}
+		sender.signalErrs = map[int]error{10: ErrProcessGone}
+		m = answered(m)
+		if want := []sentCall{quitCall(10), termCall(10)}; !slices.Equal(sentCalls(m), want) || m.note != "" {
+			t.Errorf("calls = %v, note %q", sentCalls(m), m.note)
+		}
+	})
+
 	t.Run("not an app that ended meanwhile is a success", func(t *testing.T) {
 		m := press(listModel(t, claude()...), keyX)
 		sender := m.cfg.Sender.(*fakeSender)
