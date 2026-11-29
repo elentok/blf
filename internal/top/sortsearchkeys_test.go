@@ -425,6 +425,15 @@ func searchTyping(t *testing.T) {
 	})
 }
 
+// boxTexts are the entries of the help box as it shows them.
+var boxTexts = []string{
+	"↑ ↓ j k    move", "g G        top, bottom", "→ l        open",
+	"← h        close or go to parent", "enter      open or close",
+	"tab        switch view", "s          sort", "/          search",
+	"esc        clear search", "x          quit", "X          force quit",
+	"?          help", "q ctrl+c   exit",
+}
+
 func helpAndBox(t *testing.T) {
 	t.Run("the help line spans the width", func(t *testing.T) {
 		m, _ := reads(t, 30, crowded())
@@ -450,14 +459,11 @@ func helpAndBox(t *testing.T) {
 		plain := screenLines(m)
 		m = press(m, keyHelp)
 		text := screenText(m)
-		for _, want := range []string{
-			"╭", "╯", "│ Keys ",
-			"│ ↑ ↓ j k    move ", "│ g G        top, bottom ", "│ → l        open ",
-			"│ ← h        close or go to parent ", "│ enter      open or close ",
-			"│ tab        switch view ", "│ s          sort ", "│ /          search ",
-			"│ esc        clear search ", "│ x          quit ", "│ X          force quit ",
-			"│ ?          help ", "│ q ctrl+c   exit ",
-		} {
+		want := []string{"╭", "╯", "│ Keys "}
+		for _, key := range boxTexts {
+			want = append(want, "│ "+key+" ")
+		}
+		for _, want := range want {
 			if !strings.Contains(text, want) {
 				t.Errorf("missing %q in:\n%s", want, text)
 			}
@@ -474,6 +480,30 @@ func helpAndBox(t *testing.T) {
 		border := fg("#585b70").Render("│")
 		if !strings.Contains(content, border) {
 			t.Errorf("missing border %q", border)
+		}
+	})
+
+	t.Run("a short screen shows every key in a closed box", func(t *testing.T) {
+		for _, height := range []int{12, 15} {
+			m, _ := reads(t, height, crowded())
+			// The narrowest screen that shows the list.
+			next, _ := m.Update(tea.WindowSizeMsg{Width: 50, Height: height})
+			lines := screenLines(press(next.(Model), keyHelp))
+			text := strings.Join(lines, "\n")
+			want := append([]string{"╭", "╮", "╰", "╯", "│ Keys "}, boxTexts...)
+			for _, want := range want {
+				if !strings.Contains(text, want) {
+					t.Errorf("height %d: missing %q in:\n%s", height, want, text)
+				}
+			}
+			if len(lines) != height {
+				t.Errorf("height %d: %d lines", height, len(lines))
+			}
+			for _, line := range lines {
+				if lipgloss.Width(line) > 50 {
+					t.Errorf("height %d: too wide: %q", height, line)
+				}
+			}
 		}
 	})
 

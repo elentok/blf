@@ -10,26 +10,27 @@ import (
 
 type keyEntry struct{ keys, text string }
 
+// boxColumnText is the width of a text that has another key to its right.
+const boxColumnText = 14
+
 // helpLineKeys are the entries of the help line, in order.
 var helpLineKeys = []keyEntry{
 	{"↑↓", "move"}, {"←→", "open"}, {"x", "quit"}, {"X", "force quit"}, {"/", "search"},
 	{"s", "sort"}, {"tab", "view"}, {"q", "exit"}, {"?", "help"},
 }
 
-var boxKeys = []keyEntry{
-	{"↑ ↓ j k", "move"},
-	{"g G", "top, bottom"},
-	{"→ l", "open"},
-	{"← h", "close or go to parent"},
-	{"enter", "open or close"},
-	{"tab", "switch view"},
-	{"s", "sort"},
-	{"/", "search"},
-	{"esc", "clear search"},
-	{"x", "quit"},
-	{"X", "force quit"},
-	{"?", "help"},
-	{"q ctrl+c", "exit"},
+// boxRows are the keys of the help box. The entries of a row share a line only on
+// a short screen, so their texts have to fit side by side at the narrowest width.
+var boxRows = [][]keyEntry{
+	{{"↑ ↓ j k", "move"}},
+	{{"g G", "top, bottom"}, {"→ l", "open"}},
+	{{"← h", "close or go to parent"}},
+	{{"enter", "open or close"}},
+	{{"tab", "switch view"}},
+	{{"s", "sort"}, {"/", "search"}},
+	{{"esc", "clear search"}},
+	{{"x", "quit"}, {"X", "force quit"}},
+	{{"?", "help"}, {"q ctrl+c", "exit"}},
 }
 
 // bottomLine is the last screen line. A typed search keeps it, so a note waits
@@ -77,14 +78,31 @@ func fullWidth(line string, width int) string {
 	return line
 }
 
-// helpBox is the box with all keys.
-func helpBox() []string {
-	lines := []string{boldStyle.Render("Keys")}
-	for _, entry := range boxKeys {
-		// fmt pads by runes, which is right for the arrows.
-		lines = append(lines, lavenderStyle.Bold(true).Render(fmt.Sprintf("%-11s", entry.keys))+
-			subStyle.Render(entry.text))
+// helpBox is the box with all keys, one per line if the screen height allows it.
+func helpBox(height int) []string {
+	// fmt pads by runes, which is right for the arrows.
+	render := func(entry keyEntry, textWidth int) string {
+		return lavenderStyle.Bold(true).Render(fmt.Sprintf("%-11s", entry.keys)) +
+			subStyle.Render(fmt.Sprintf("%-*s", textWidth, entry.text))
 	}
+	var tall, short []string
+	for _, row := range boxRows {
+		line := ""
+		for i, entry := range row {
+			tall = append(tall, render(entry, 0))
+			textWidth := 0
+			if i < len(row)-1 {
+				textWidth = boxColumnText
+			}
+			line += render(entry, textWidth)
+		}
+		short = append(short, line)
+	}
+	// The title and the two border lines come on top of the keys.
+	if height < len(tall)+3 {
+		tall = short
+	}
+	lines := append([]string{boldStyle.Render("Keys")}, tall...)
 	box := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(lipgloss.Color(colorSurface2)).

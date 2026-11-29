@@ -44,7 +44,7 @@ func (m Model) render() string {
 		lines = append(lines[:above], m.bottomLine())
 	}
 	if m.help {
-		lines = overlay(lines, helpBox(), m.width)
+		lines = overlay(lines, helpBox(m.height), m.width)
 		lines = lines[:min(len(lines), m.height)]
 	}
 	return strings.Join(lines, "\n")
