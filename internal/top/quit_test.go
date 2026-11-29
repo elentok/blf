@@ -130,6 +130,18 @@ func assertMarks(t *testing.T, m Model, want ...string) {
 	}
 }
 
+// assertListTimers fails on any timer but the refresh and freeze ones.
+func assertListTimers(t *testing.T, m Model) {
+	t.Helper()
+	for _, timer := range m.cfg.Clock.(*fakeClock).timers {
+		switch timer.msg.(type) {
+		case refreshMsg, thawMsg:
+		default:
+			t.Errorf("timer for %T", timer.msg)
+		}
+	}
+}
+
 func TestQuitReplies(t *testing.T) {
 	const refusal = "claude did not quit. Check its window."
 	tests := []struct {
@@ -151,6 +163,7 @@ func TestQuitReplies(t *testing.T) {
 			sender.replies = map[int]int{10: tt.reply}
 			sender.quitErrs = map[int]error{10: tt.err}
 			m = answered(m)
+			assertListTimers(t, m)
 			if m.note != tt.note {
 				t.Errorf("note = %q, want %q", m.note, tt.note)
 			}
@@ -209,13 +222,7 @@ func TestQuitMarks(t *testing.T) {
 		if want := fg("#f9e2af").Background(trackStyle.GetForeground()).Render("  still running"); !strings.Contains(m.View().Content, want) {
 			t.Errorf("missing %q in %q", want, m.View().Content)
 		}
-		for _, timer := range m.cfg.Clock.(*fakeClock).timers {
-			switch timer.msg.(type) {
-			case refreshMsg, thawMsg:
-			default:
-				t.Errorf("timer for %T", timer.msg)
-			}
-		}
+		assertListTimers(t, m)
 	})
 
 	t.Run("marks go with the processes", func(t *testing.T) {
@@ -253,6 +260,16 @@ func TestQuitMarks(t *testing.T) {
 		assertMarks(t, answered(press(m, keyX)), "  Foo  quitting…")
 	})
 
+	t.Run("a mark replaces the owner note of a process line", func(t *testing.T) {
+		procs := append(claude(), worker(50, mb))
+		procs[2].PPID = 50
+		m := press(openedList(t, procs...), keyDown, keyDown, keyDown)
+		if names := nameColumns(m); !slices.Contains(names, "    └ tool  under worker") {
+			t.Fatalf("names = %q", names)
+		}
+		assertMarks(t, answered(press(m, keyX)), "    └ tool  quitting…")
+	})
+
 	t.Run("still running wins", func(t *testing.T) {
 		two := append(claude(), listProc(mine(13, claudeApp), mb, 0))
 		m := press(listModel(t, two...), keyX)
@@ -273,6 +290,24 @@ func TestQuitAgain(t *testing.T) {
 
 	t.Run("x on a still running row forces", func(t *testing.T) {
 		assertBox(t, press(stuck(t), keyX), forced...)
+	})
+
+	t.Run("the force quit box lists the current processes", func(t *testing.T) {
+		more := append(claude(), listProc(mine(13, claudeTool), gb, 0))
+		m := press(readAfter(t, stuck(t), time.Second, more...), keyX)
+		if m.confirm == nil || !m.confirm.force || len(m.confirm.targets) != 4 {
+			t.Errorf("box = %+v", m.confirm)
+		}
+	})
+
+	t.Run("x on a quitting line only notes it", func(t *testing.T) {
+		m := answered(press(openedList(t, claude()...), keyDown, keyDown, keyX))
+		calls := len(sentCalls(m))
+		m, cmd := pressKey(m, keyX)
+		if m.confirm != nil || cmd != nil || len(sentCalls(m)) != calls {
+			t.Errorf("box %+v, calls %v", m.confirm, sentCalls(m))
+		}
+		assertBottom(t, m, "Helper is already quitting")
 	})
 
 	t.Run("x on a still running line forces that line", func(t *testing.T) {
@@ -660,6 +695,19 @@ func TestQuit(t *testing.T) {
 				t.Errorf("search = %q", m.search.text)
 			}
 		})
+	})
+
+	t.Run("x and X on an N more line do nothing", func(t *testing.T) {
+		m := press(listModel(t, workers(7)...), keyRight, keyEnd)
+		if lines := m.lines(); lines[m.selected].kind != hiddenLine {
+			t.Fatalf("not on the N more line:\n%s", screenText(m))
+		}
+		for _, key := range []tea.KeyPressMsg{keyX, keyForceX} {
+			got, cmd := pressKey(m, key)
+			if got.confirm != nil || cmd != nil || got.note != "" || len(sentCalls(got)) > 0 {
+				t.Errorf("%s: box %v, note %q, calls %v", key, got.confirm, got.note, sentCalls(got))
+			}
+		}
 	})
 
 	t.Run("x and X make the selection follow", func(t *testing.T) {
