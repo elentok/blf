@@ -401,7 +401,7 @@ func openedList(t *testing.T, procs ...Process) Model {
 // trailing spaces. Blank lines are dropped.
 func nameColumns(m Model) []string {
 	var out []string
-	for _, line := range screenLines(m)[listStart:] {
+	for _, line := range body(screenLines(m))[listStart:] {
 		if line != "" {
 			out = append(out, strings.TrimRight(string([]rune(line)[4:58]), " "))
 		}
@@ -595,7 +595,7 @@ func assertList(t *testing.T, m Model, want ...string) {
 	marked := trackCells.ReplaceAllStringFunc(m.View().Content, func(s string) string {
 		return strings.ReplaceAll(s, "━", "─")
 	})
-	got := strings.Split(ansi.Strip(marked), "\n")[listStart:]
+	got := body(strings.Split(ansi.Strip(marked), "\n"))[listStart:]
 	if !slices.Equal(got, want) {
 		t.Errorf("list:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
@@ -622,7 +622,7 @@ func TestGroupingScreenLayout(t *testing.T) {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			m, _ := newTestModel(width, 30, fakeRead{snap: headerData(0, 0)})
 			m = deliverRead(t, m)
-			lines := screenLines(m)
+			lines := body(screenLines(m))
 			if len(lines) != listStart {
 				t.Fatalf("lines = %q", lines)
 			}
@@ -822,7 +822,7 @@ func TestGroupingScreenMoreSumsHiddenMemory(t *testing.T) {
 	m := listModel(t, workers(8)...)
 	m, _ = pressKey(m, keyRight)
 
-	lines := screenLines(m)
+	lines := body(screenLines(m))
 	if got, want := lines[len(lines)-1], moreLine("  ", "3 more · 600 MB"); got != want {
 		t.Errorf("last line = %q, want %q", got, want)
 	}
@@ -891,7 +891,7 @@ func TestGroupingScreenKeysWithoutRows(t *testing.T) {
 	for _, key := range []tea.KeyPressMsg{keyRight, keyLeft, keyEnter} {
 		m, _ = pressKey(m, key)
 	}
-	if got := len(screenLines(m)); got != listStart {
+	if got := len(body(screenLines(m))); got != listStart {
 		t.Errorf("screen lines = %d, want %d", got, listStart)
 	}
 }

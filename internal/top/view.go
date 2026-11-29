@@ -32,15 +32,20 @@ func (m Model) View() tea.View {
 	return v
 }
 
-// render puts the bottom note on the last screen line.
+// render puts the bottom line on the last screen line. Before the first read
+// only a note, a typed search or the help box shows anything.
 func (m Model) render() string {
 	lines := m.screen()
-	if m.note != "" {
-		above := max(0, m.height-1)
+	if m.height > 0 && (m.loaded || m.note != "" || m.search.typing || m.help) {
+		above := m.height - 1
 		for len(lines) < above {
 			lines = append(lines, "")
 		}
-		lines = append(lines[:above], noteLine(m.note, m.width))
+		lines = append(lines[:above], m.bottomLine())
+	}
+	if m.help {
+		lines = overlay(lines, helpBox(), m.width)
+		lines = lines[:min(len(lines), m.height)]
 	}
 	return strings.Join(lines, "\n")
 }
@@ -138,6 +143,9 @@ func (m Model) list() (out []string, selectedLine int) {
 	}
 	lines := m.lines()
 	selected := m.selectedIndex(lines)
+	if len(lines) == 0 && m.search.text != "" {
+		return []string{dimStyle.Render("    no matches")}, 0
+	}
 
 	for i, line := range lines {
 		if line.kind == rowLine && i > 0 {

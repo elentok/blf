@@ -245,9 +245,9 @@ func TestRefresh(t *testing.T) {
 	t.Run("a failed process list keeps the last screen", func(t *testing.T) {
 		good := fakeRead{snap: processes(program(1, "alpha", gb))}
 		s := started(t, good, good, fakeRead{err: errors.New("process list: denied")}, good)
-		before := screenLines(s.m)
+		before := body(screenLines(s.m))
 		s.readsAfter(2 * time.Second)
-		after := screenLines(s.m)
+		after := body(screenLines(s.m))
 		if got, want := s.lastLine(), "Read failed: process list: denied"; got != want {
 			t.Errorf("note = %q, want %q", got, want)
 		}

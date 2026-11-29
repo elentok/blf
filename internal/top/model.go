@@ -153,6 +153,9 @@ type Model struct {
 	frozen    bool
 	freezeID  int
 	note      string // the bottom note, "" if none
+
+	search searchState
+	help   bool // the help box is open
 }
 
 // New returns a model whose first read counts as running, because Init starts
@@ -187,20 +190,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.settle()
 	case tea.KeyPressMsg:
-		m.note = ""
-		switch msg.String() {
-		case "q", "ctrl+c":
-			return m, tea.Quit
-		case "right", "l", "left", "h", "enter":
-			m.openKey(msg.String())
-		case "up", "k", "down", "j", "g", "G":
-			m.moveKey(msg.String())
-			cmd = m.freeze()
-		case "s":
-			m.order = (m.order + 1) % sortOrders
-			m.sortRows()
-			m.settle()
-		}
+		cmd = m.key(msg)
+	case tea.PasteMsg:
+		m.paste(msg.Content)
 	case tea.FocusMsg:
 		cmd = m.focus(false)
 	case tea.BlurMsg:
@@ -218,6 +210,44 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = m.finishRead(msg)
 	}
 	return m, cmd
+}
+
+// key handles a key press. A typed search and the help box take their own keys.
+func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
+	key := msg.String()
+	if key == "ctrl+c" {
+		return tea.Quit
+	}
+	// A note that waits behind a typed search is not cleared by its keys.
+	if m.search.typing {
+		return m.typeKey(msg)
+	}
+	m.note = ""
+	switch {
+	case key == "q":
+		return tea.Quit
+	case m.help:
+		m.help = key != "?" && key != "esc"
+		return nil
+	}
+	switch key {
+	case "right", "l", "left", "h", "enter":
+		m.openKey(key)
+	case "up", "k", "down", "j", "g", "G":
+		m.moveKey(key)
+		return m.freeze()
+	case "s":
+		m.order = (m.order + 1) % sortOrders
+		m.sortRows()
+		m.settle()
+	case "/":
+		m.search.typing = true
+	case "esc":
+		m.setSearch("")
+	case "?":
+		m.help = true
+	}
+	return nil
 }
 
 // apply shows a successful read.

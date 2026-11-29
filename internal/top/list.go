@@ -47,21 +47,46 @@ func (l listItem) key() itemKey {
 
 // openState is closed for a row with one process, whatever was kept for it.
 func (m Model) openState(row Row) openLevel {
-	if len(row.Procs) < 2 {
+	switch {
+	case len(row.Procs) < 2:
+		return closedRow
+	case m.search.text == "":
+		return m.open[row.Key]
+	case m.search.closed[row.Key]:
 		return closedRow
 	}
-	return m.open[row.Key]
+	return openAll
+}
+
+// setOpen keeps the open state of a row, for a search apart from the usual one.
+func (m *Model) setOpen(key RowKey, level openLevel) {
+	switch {
+	case m.search.text != "":
+		if m.search.closed == nil {
+			m.search.closed = map[RowKey]bool{}
+		}
+		m.search.closed[key] = level == closedRow
+	case level == closedRow:
+		delete(m.open, key)
+	default:
+		m.open[key] = level
+	}
 }
 
 func (m Model) lines() []listItem {
 	var lines []listItem
 	for _, row := range m.rows {
+		shown, hidden := row.Procs, []Proc(nil)
+		if m.search.text != "" {
+			if shown = m.matches(row); len(shown) == 0 {
+				continue
+			}
+		}
 		lines = append(lines, listItem{kind: rowLine, row: row})
 		level := m.openState(row)
 		if level == closedRow {
 			continue
 		}
-		shown, hidden := row.Procs, []Proc(nil)
 		if level == openTop && len(shown) > shownProcesses {
 			shown, hidden = m.keepFollowed(shown[:shownProcesses], shown[shownProcesses:])
 		}
@@ -160,13 +185,13 @@ func (m *Model) openKey(key string) {
 
 	switch {
 	case line.kind == hiddenLine && opens:
-		m.open[line.row.Key] = openAll
+		m.setOpen(line.row.Key, openAll)
 	case line.kind == rowLine && level == closedRow && opens:
-		m.open[line.row.Key] = openTop
+		m.setOpen(line.row.Key, openTop)
 	case line.kind == rowLine && closes:
-		delete(m.open, line.row.Key)
+		m.setOpen(line.row.Key, closedRow)
 	case line.kind != rowLine && closes && key != "enter":
-		delete(m.open, line.row.Key)
+		m.setOpen(line.row.Key, closedRow)
 		// The row line comes first and keeps its position.
 		index = slices.IndexFunc(lines, func(l listItem) bool { return l.row.Key == line.row.Key })
 		line = lines[index]

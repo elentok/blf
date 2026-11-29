@@ -1,6 +1,7 @@
 package top
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 var (
@@ -68,7 +70,7 @@ func worker(pid int, memory uint64) Process {
 // selected line starts with ">".
 func listed(m Model) []string {
 	var out []string
-	for _, line := range screenLines(m)[listStart:] {
+	for _, line := range body(screenLines(m))[listStart:] {
 		if line == "" {
 			continue
 		}
@@ -154,7 +156,375 @@ func sortLooks(t *testing.T, m Model, name, arrow string, bold ...string) {
 	}
 }
 
+var (
+	keySlash     = tea.KeyPressMsg{Code: '/', Text: "/"}
+	keyHelp      = tea.KeyPressMsg{Code: '/', ShiftedCode: '?', Text: "?", Mod: tea.ModShift}
+	keyEsc       = tea.KeyPressMsg{Code: tea.KeyEscape}
+	keyTab       = tea.KeyPressMsg{Code: tea.KeyTab}
+	keyBackspace = tea.KeyPressMsg{Code: tea.KeyBackspace}
+	keyQ         = tea.KeyPressMsg{Code: 'q', Text: "q"}
+	keyCtrlC     = tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+)
+
+const helpLine = " ↑↓ move   ←→ open   x quit   X force quit   / search   s sort   tab view   q exit   ? help"
+
+// typed is the key presses that write a text.
+func typed(text string) []tea.KeyPressMsg {
+	var keys []tea.KeyPressMsg
+	for _, r := range text {
+		key := tea.KeyPressMsg{Code: r, Text: string(r)}
+		if r == ' ' {
+			key.Code = tea.KeySpace
+		}
+		keys = append(keys, key)
+	}
+	return keys
+}
+
+func search(m Model, text string) Model { return press(press(m, keySlash), typed(text)...) }
+
+// bottomLine is the last line of a screen of the given height.
+func bottomLine(t *testing.T, m Model) string {
+	t.Helper()
+	lines := screenLines(m)
+	if len(lines) != m.height {
+		t.Fatalf("screen has %d lines, want %d", len(lines), m.height)
+	}
+	return strings.TrimRight(lines[len(lines)-1], " ")
+}
+
+func assertBottom(t *testing.T, m Model, want string) {
+	t.Helper()
+	if got := bottomLine(t, m); got != want {
+		t.Errorf("bottom line = %q, want %q", got, want)
+	}
+}
+
+func assertExits(t *testing.T, m Model, key tea.KeyPressMsg) {
+	t.Helper()
+	_, cmd := pressKey(m, key)
+	if cmd == nil {
+		t.Fatalf("%s: no command, want exit", key)
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Errorf("%s does not exit", key)
+	}
+}
+
+// crowded is a row of eight workers, seven of them in a /w folder, and one other
+// program.
+func crowded() Snapshot {
+	var procs []Process
+	for pid := 1; pid <= 7; pid++ {
+		procs = append(procs, worker(pid, uint64(10-pid)*100*mb))
+	}
+	odd := worker(8, 100*mb)
+	odd.Cwd = "/x"
+	return processes(append(procs, odd, program(9, "other", mb))...)
+}
+
+// matching are the lines of a crowded row filtered to the /w folders.
+var matching = []string{
+	">▾ worker  8",
+	"     ├ /w1", "     ├ /w2", "     ├ /w3", "     ├ /w4", "     ├ /w5", "     ├ /w6",
+	"     └ /w7",
+}
+
+func searchMatches(t *testing.T) {
+	app := mine(1, "/Applications/Editor.app/Contents/MacOS/Editor", "Editor")
+	helper := mine(2, "/Applications/Editor.app/Contents/Frameworks/Helper",
+		"/x/Editor Helper", "--port=4000")
+	helper.Cwd = "/Users/me/src/Blue"
+	script := mine(3, "/opt/bin/node", "node", "/Users/me/tools/serve.js", "--watch")
+	daemon := system(4, "/usr/sbin/mdworker")
+	daemon.Command = "/usr/sbin/mdworker -s Spotlight"
+	snap := processes(
+		listProc(app, 4*gb, 0), listProc(helper, 3*gb, 0),
+		listProc(script, 2*gb, 0), listProc(daemon, gb, 0),
+	)
+	m, _ := newTestModel(96, 30, fakeRead{snap: snap})
+	m.cfg.Home = "/Users/me"
+	m = deliverRead(t, m)
+
+	const (
+		editor     = ">▾ Editor  2"
+		helperLine = "     └ Editor Helper  ~/src/Blue  --port=4000"
+		serve      = ">  serve"
+	)
+	both := []string{editor, "     ├ Editor  under", helperLine}
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{"EDITOR", nil}, // the row name shows every process
+		{"editor helper", []string{editor, helperLine}},
+		{"src/blue", []string{editor, helperLine}},
+		{"~/SRC", []string{editor, helperLine}},
+		{"/users/me/src", []string{editor, helperLine}},
+		{"PORT=4000", []string{editor, helperLine}},
+		{"SERVE", []string{serve}},
+		{"--watch", []string{serve}},
+		{"~/tools", []string{serve}},
+		{"/Users/me/tools", []string{serve}},
+		{"spotLIGHT", []string{">  mdworker  system"}},
+		{"-s spot", []string{">  mdworker  system"}},
+		{"zzz", []string{">no matches"}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			got := search(m, tc.query)
+			switch {
+			case tc.query == "EDITOR":
+				if lines := listed(got); len(lines) != len(both) || lines[0] != editor {
+					t.Errorf("list = %q, want the whole Editor row", lines)
+				}
+			case tc.query == "zzz":
+				if lines := listed(got); len(lines) != 1 || strings.TrimSpace(lines[0]) != "no matches" {
+					t.Errorf("list = %q, want no matches", lines)
+				}
+			default:
+				assertListed(t, got, tc.want...)
+			}
+		})
+	}
+}
+
+func searchRows(t *testing.T) {
+	t.Run("a matching row opens with every match and keeps its totals", func(t *testing.T) {
+		m, _ := reads(t, 30, crowded())
+		unfiltered := screenLines(m)
+		got := search(m, "/w")
+		assertListed(t, got, matching...)
+		lines := screenLines(got)
+		if !slices.Equal(lines[:listStart], unfiltered[:listStart]) {
+			t.Errorf("header changed:\n%s", strings.Join(lines[:listStart], "\n"))
+		}
+		if want := strings.Replace(unfiltered[listStart], "▸", "▾", 1); lines[listStart] != want {
+			t.Errorf("row = %q, want %q", lines[listStart], want)
+		}
+	})
+
+	t.Run("the person can close a matching row and open it again", func(t *testing.T) {
+		m, _ := reads(t, 30, crowded())
+		m = press(search(m, "/w"), keyEnter)
+		for _, key := range []tea.KeyPressMsg{keyLeft, keyEnter} {
+			assertListed(t, press(m, key), ">▸ worker  8")
+		}
+		closed := press(m, keyLeft)
+		assertListed(t, press(closed, keyRight), matching...)
+		assertListed(t, press(m, keyJ, keyLeft), ">▸ worker  8")
+	})
+
+	t.Run("clearing the search restores the open state", func(t *testing.T) {
+		m, _ := reads(t, 30, crowded())
+		assertListed(t, press(search(m, "/w"), keyEsc), ">▸ worker  8", "   other")
+
+		opened := press(m, keyRight)
+		before := listed(opened)
+		cleared := press(search(opened, "/w"), keyEnter, keyLeft, keyEsc)
+		assertListed(t, cleared, before...)
+	})
+
+	t.Run("search does not start following", func(t *testing.T) {
+		before := processes(program(1, "ant", 300*mb), program(2, "axe", 200*mb))
+		after := processes(program(1, "ant", 100*mb), program(2, "axe", 200*mb))
+		m, next := reads(t, 30, before, after)
+		assertListed(t, next(press(search(m, "a"), keyEnter)), ">  axe", "   ant")
+	})
+
+	t.Run("a followed row the filter hides leaves the position", func(t *testing.T) {
+		m, _ := reads(t, 30, processes(
+			program(1, "ant", 300*mb), program(2, "bee", 200*mb), program(3, "bat", 100*mb),
+		))
+		m = search(press(m, keyJ), "a")
+		assertListed(t, m, "   ant", ">  bat")
+	})
+}
+
+func searchTyping(t *testing.T) {
+	t.Run("command keys, backspace and paste go into the text", func(t *testing.T) {
+		m, _ := reads(t, 30, crowded())
+		m = press(m, keySlash)
+		for _, key := range typed("jkqsxX?gGhl ") {
+			next, cmd := pressKey(m, key)
+			if cmd != nil {
+				t.Fatalf("%q ran a command", key.Text)
+			}
+			m = next
+		}
+		assertBottom(t, m, " / jkqsxX?gGhl ▏")
+		m = press(m, keyBackspace, keyBackspace)
+		assertBottom(t, m, " / jkqsxX?gGh▏")
+		next, _ := m.Update(tea.PasteMsg{Content: "ü x\n"})
+		m = press(next.(Model), keyBackspace)
+		assertBottom(t, m, " / jkqsxX?gGhü ▏")
+		for _, key := range []tea.KeyPressMsg{keyTab, keyLeft, keyRight} {
+			assertBottom(t, press(m, key), " / jkqsxX?gGhü ▏")
+		}
+		prompt := lavenderStyle.Bold(true).Background(lipgloss.Color("#1e1e2e")).Render("/ ")
+		if content := m.View().Content; !strings.Contains(content, prompt) {
+			t.Errorf("missing prompt %q in %q", prompt, content)
+		}
+		assertExits(t, m, keyCtrlC)
+	})
+
+	t.Run("a long text keeps its end and the cursor", func(t *testing.T) {
+		m, _ := reads(t, 30, crowded())
+		m = search(m, strings.Repeat("a", 100)+"end")
+		if got := bottomLine(t, m); !strings.HasPrefix(got, " / …a") || !strings.HasSuffix(got, "aend▏") {
+			t.Errorf("bottom line = %q", got)
+		}
+	})
+
+	t.Run("up and down move and freeze", func(t *testing.T) {
+		m, _ := reads(t, 30, crowded())
+		m = search(m, "/w")
+		moved := press(m, keyDown)
+		assertSelected(t, moved, "    ├ /w1")
+		if !moved.frozen {
+			t.Error("down did not freeze")
+		}
+		assertSelected(t, press(moved, keyUp), "▾ worker  8")
+	})
+
+	t.Run("enter keeps the filter and esc clears it", func(t *testing.T) {
+		m, _ := reads(t, 30, crowded())
+		kept := press(search(m, "/w"), keyEnter)
+		assertListed(t, kept, matching...)
+		assertBottom(t, kept, " / /w   esc clear")
+		again := press(kept, keySlash)
+		assertBottom(t, again, " / /w▏")
+		assertBottom(t, press(again, typed("7")...), " / /w7▏")
+		for _, cleared := range []Model{press(kept, keyEsc), press(again, keyEsc)} {
+			assertListed(t, cleared, ">▸ worker  8", "   other")
+			assertBottom(t, cleared, helpLine)
+		}
+		empty := press(m, keySlash, keyEnter)
+		assertBottom(t, empty, helpLine)
+		assertListed(t, empty, ">▸ worker  8", "   other")
+	})
+
+	t.Run("a note waits for the end of typing and the newest shows", func(t *testing.T) {
+		for name, end := range map[string]tea.KeyPressMsg{"enter": keyEnter, "esc": keyEsc} {
+			t.Run(name, func(t *testing.T) {
+				ok := fakeRead{snap: crowded()}
+				s := started(t, ok, ok,
+					fakeRead{err: errors.New("first")}, fakeRead{err: errors.New("second")})
+				s.send(keySlash)
+				s.send(typed("w")[0])
+				for range 2 {
+					s.readsAfter(2 * time.Second)
+					assertBottom(t, s.m, " / w▏")
+				}
+				s.send(end)
+				assertBottom(t, s.m, "Read failed: second")
+				s.send(keyS)
+				want := map[string]string{"enter": " / w   esc clear", "esc": helpLine}[name]
+				assertBottom(t, s.m, want)
+			})
+		}
+	})
+}
+
+func helpAndBox(t *testing.T) {
+	t.Run("the help line spans the width", func(t *testing.T) {
+		m, _ := reads(t, 30, crowded())
+		assertBottom(t, m, helpLine)
+		base := lipgloss.Color("#1e1e2e")
+		content := m.View().Content
+		for _, want := range []string{
+			fg("#b4befe").Bold(true).Background(base).Render("? "),
+			fg("#a6adc8").Background(base).Render("help"),
+		} {
+			if want = strings.Replace(want, "? ", "?", 1); !strings.Contains(content, want) {
+				t.Errorf("missing %q in %q", want, content)
+			}
+		}
+		lines := screenLines(m)
+		if got := lipgloss.Width(lines[len(lines)-1]); got != 96 {
+			t.Errorf("help line is %d wide", got)
+		}
+	})
+
+	t.Run("the box lists every key over the faded list", func(t *testing.T) {
+		m, _ := reads(t, 30, crowded())
+		plain := screenLines(m)
+		m = press(m, keyHelp)
+		text := screenText(m)
+		for _, want := range []string{
+			"╭", "╯", "│ Keys ",
+			"│ ↑ ↓ j k    move ", "│ g G        top, bottom ", "│ → l        open ",
+			"│ ← h        close or go to parent ", "│ enter      open or close ",
+			"│ tab        switch view ", "│ s          sort ", "│ /          search ",
+			"│ esc        clear search ", "│ x          quit ", "│ X          force quit ",
+			"│ ?          help ", "│ q ctrl+c   exit ",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("missing %q in:\n%s", want, text)
+			}
+		}
+		content := m.View().Content
+		faint := textStyle.Faint(true).Render(plain[1])
+		if !strings.Contains(content, faint) {
+			t.Errorf("missing faint %q in %q", faint, content)
+		}
+		selected := lipgloss.NewStyle().Background(lipgloss.Color("#313244")).Render("x")
+		if background, _, _ := strings.Cut(selected, "x"); strings.Contains(content, background) {
+			t.Errorf("selection background behind the box: %q", content)
+		}
+		border := fg("#585b70").Render("│")
+		if !strings.Contains(content, border) {
+			t.Errorf("missing border %q", border)
+		}
+	})
+
+	t.Run("only its own keys act", func(t *testing.T) {
+		m, _ := reads(t, 30, crowded())
+		box := press(m, keyHelp)
+		for _, key := range []tea.KeyPressMsg{
+			keyUp, keyDown, keyJ, keyK, keyG, keyEnd, keyS, keySlash, keyEnter, keyLeft,
+			keyRight, keyTab,
+		} {
+			next, cmd := pressKey(box, key)
+			if cmd != nil || next.frozen || next.View().Content != box.View().Content {
+				t.Errorf("%s acted in the box", key)
+			}
+			assertListed(t, press(next, keyEsc), listed(m)...)
+		}
+		for _, key := range []tea.KeyPressMsg{keyHelp, keyEsc} {
+			if got := press(box, key).View().Content; got != m.View().Content {
+				t.Errorf("%s did not close the box", key)
+			}
+		}
+		assertExits(t, box, keyQ)
+		assertExits(t, box, keyCtrlC)
+	})
+
+	t.Run("esc in the box keeps the search", func(t *testing.T) {
+		m, _ := reads(t, 30, crowded())
+		m = press(search(m, "/w"), keyEnter, keyHelp, keyEsc)
+		assertBottom(t, m, " / /w   esc clear")
+	})
+
+	t.Run("reads continue behind it", func(t *testing.T) {
+		before := fakeRead{snap: processes(program(1, "alpha", gb))}
+		after := fakeRead{snap: processes(program(2, "beta", gb))}
+		s := started(t, before, before, after)
+		s.send(keyHelp)
+		s.readsAfter(2 * time.Second)
+		if text := screenText(s.m); !strings.Contains(text, "Keys") {
+			t.Errorf("box closed by a read:\n%s", text)
+		}
+		s.send(keyEsc)
+		assertListed(t, s.m, ">  beta")
+	})
+}
+
 func TestSortSearchKeys(t *testing.T) {
+	t.Run("search matches", searchMatches)
+	t.Run("searched rows", searchRows)
+	t.Run("search typing", searchTyping)
+	t.Run("help", helpAndBox)
+
 	// Cores over the two seconds: alpha 0.5, beta 5, gamma 1.
 	first := loaded(0, 0, 0)
 	second := loaded(time.Second, 10*time.Second, 2*time.Second)
@@ -401,7 +771,7 @@ func TestSortSearchKeys(t *testing.T) {
 		} {
 			m = press(m, step.keys...)
 			assertListed(t, m, step.want...)
-			if got := len(screenLines(m)); got > 13 {
+			if got := len(body(screenLines(m))); got > 13 {
 				t.Errorf("screen has %d lines, want the last one free", got)
 			}
 		}

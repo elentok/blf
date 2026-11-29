@@ -18,6 +18,15 @@ func barsLine(cpuLabel, memory string) string {
 
 func screenLines(m Model) []string { return strings.Split(screenText(m), "\n") }
 
+// body drops the bottom line of a screen and the empty lines that fill it up.
+func body(lines []string) []string {
+	lines = lines[:len(lines)-1]
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
 // twoReads delivers two reads one interval apart.
 func twoReads(t *testing.T, first, second Snapshot) Model {
 	t.Helper()
@@ -224,12 +233,16 @@ func TestHeaderFailedReadKeepsScreen(t *testing.T) {
 	m = deliverRead(t, m)
 	clock.Advance(2 * time.Second)
 	m = deliverRead(t, m)
-	before := m.View().Content
+	// The bottom line is the last one, and the only one the note replaces.
+	above := func(content string) string { return content[:strings.LastIndex(content, "\n")] }
+	before := above(m.View().Content)
 	clock.Advance(2 * time.Second)
 	m = deliverRead(t, m)
-	// Only the bottom note is added below.
-	if got := m.View().Content; !strings.HasPrefix(got, before+"\n") {
+	if got := above(m.View().Content); got != before {
 		t.Fatalf("screen changed:\n%q\nwant:\n%q", got, before)
+	}
+	if got := screenLines(m); !strings.HasPrefix(got[len(got)-1], "Read failed: no process list") {
+		t.Errorf("bottom line = %q, want the note", got[len(got)-1])
 	}
 }
 
