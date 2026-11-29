@@ -194,6 +194,28 @@ func TestGroupingKeepsFirstDecision(t *testing.T) {
 		"yours | program com.apple.WebKit.WebContent | com.apple.WebKit.WebContent | 20")
 }
 
+func TestGroupingForgetsGoneProcesses(t *testing.T) {
+	helper := service(20, webContent, 10)
+	short := mine(30, "/bin/sleep")
+
+	var g grouper
+	g.Group([]Proc{mine(10, safari), helper, short})
+	g.Group(nil)
+	// The app is gone, so only the kept first decision can still join the helper.
+	assertRows(t, g.Group([]Proc{helper}),
+		"yours | bundle /Applications/Safari.app | Safari | 20")
+
+	for range 5 {
+		g.Group([]Proc{helper})
+	}
+	if _, kept := g.joined[short.ID]; kept {
+		t.Errorf("entry of the gone process %v remains", short.ID)
+	}
+	if len(g.joined) != 1 {
+		t.Errorf("entries = %d, want 1 for the running helper", len(g.joined))
+	}
+}
+
 func TestGroupingSafariWebApps(t *testing.T) {
 	var g grouper
 	rows := g.Group([]Proc{

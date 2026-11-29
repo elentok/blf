@@ -2,6 +2,7 @@ package top
 
 import (
 	"cmp"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -42,13 +43,24 @@ func bundleName(path string) string {
 // helper keeps its row after its app is gone.
 type grouper struct {
 	// joined holds the first answer for each of your processes outside every
-	// .app: the row of the app it helps, or nil for none.
-	joined map[Identity]*RowKey
+	// .app.
+	joined map[Identity]decision
+	reads  int
 }
+
+type decision struct {
+	row  *RowKey // of the app the process helps, nil for none
+	seen int     // the last read that had the process
+}
+
+// forgetAfter is how many reads in a row must miss a process before its
+// decision is dropped: one read can miss a process that is still running.
+const forgetAfter = 3
 
 // Group returns the rows ordered by name, system flag and bundle path, each with
 // its members ordered by pid.
 func (g *grouper) Group(procs []Proc) []Row {
+	g.reads++
 	byPID := make(map[int]Proc, len(procs))
 	for _, p := range procs {
 		byPID[p.ID.PID] = p
@@ -68,6 +80,7 @@ func (g *grouper) Group(procs []Proc) []Row {
 			row.CPUKnown = true
 		}
 	}
+	maps.DeleteFunc(g.joined, func(_ Identity, d decision) bool { return g.reads-d.seen >= forgetAfter })
 
 	sorted := make([]Row, 0, len(rows))
 	for _, row := range rows {
@@ -101,16 +114,17 @@ func (g *grouper) rowKey(p Proc, byPID map[int]Proc) RowKey {
 	if outermostApp(p.Path) != "" {
 		return appKey(p)
 	}
-	joined, decided := g.joined[p.ID]
+	d, decided := g.joined[p.ID]
 	if !decided {
-		joined = helpedApp(p, byPID)
+		d.row = helpedApp(p, byPID)
 		if g.joined == nil {
-			g.joined = map[Identity]*RowKey{}
+			g.joined = map[Identity]decision{}
 		}
-		g.joined[p.ID] = joined
 	}
-	if joined != nil {
-		return *joined
+	d.seen = g.reads
+	g.joined[p.ID] = d
+	if d.row != nil {
+		return *d.row
 	}
 	return RowKey{Program: processName(p)}
 }
