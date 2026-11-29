@@ -68,21 +68,37 @@ func sharedNote(procs []Proc) string {
 	return procs[0].Note
 }
 
-// processText is what a process line says: for yours the name where the row name
-// does not tell it, the folder and the arguments.
-func processText(row Row, p Proc, home string) string {
-	name := processName(p)
+// processText is what a process line says, in parts: for yours the name where the
+// row name does not tell it, the folder and the arguments.
+func processText(row Row, p Proc, home string) []string {
+	name := printable(processName(p))
 	if !p.Yours {
-		return cmp.Or(printable(p.Command), name)
+		return []string{cmp.Or(printable(p.Command), name)}
 	}
-	var parts []string
-	if row.Key.Bundle != "" || name != row.Name {
-		parts = append(parts, name)
+	parts := processParts(p, home)
+	if row.Key.Bundle == "" && processName(p) == row.Name {
+		parts = parts[1:]
 	}
-	parts = append(parts, folderAndArgs(p, home)...)
 	// A process with nothing to tell still needs a line that says what it is.
-	return cmp.Or(printable(strings.Join(parts, "  ")), name)
+	if joinParts(parts) == "" {
+		return []string{name}
+	}
+	return parts
 }
+
+// processParts are the name, the folder and the arguments of a process, the last
+// two only if it has them.
+func processParts(p Proc, home string) []string {
+	parts := append([]string{processName(p)}, folderAndArgs(p, home)...)
+	for i := range parts {
+		parts[i] = printable(parts[i])
+	}
+	return parts
+}
+
+// joinParts renders the parts of a line. A part may hold the gap itself, so the
+// joined text is never split again.
+func joinParts(parts []string) string { return strings.Join(parts, "  ") }
 
 // folderAndArgs are the working folder and the arguments of a process, each only
 // if it has them.

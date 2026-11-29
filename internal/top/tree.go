@@ -94,7 +94,7 @@ func treeNote(folder string, p Proc, home string) string {
 	if folder != "" {
 		parts = append([]string{folder}, parts...)
 	}
-	return printable(strings.Join(parts, "  "))
+	return printable(joinParts(parts))
 }
 
 // ownNotes are the note with a parent's own numbers, and the shorter one for a

@@ -37,7 +37,7 @@ type quitMark struct {
 
 // quitAction counts the results of one confirmed box, for its one note.
 type quitAction struct {
-	name       string // as in the box
+	name       string // the short name of the box
 	refusedApp string // the row name of an app that refused
 	targets    int
 

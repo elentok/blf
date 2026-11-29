@@ -588,6 +588,24 @@ func TestGroupingProcessLines(t *testing.T) {
 			t.Errorf("line = %q, want %q", got, want)
 		}
 	})
+	t.Run("two spaces do not end the first part", func(t *testing.T) {
+		folder := "/my  " + strings.Repeat("f", 38)
+		p := mine(11, "/opt/bin/cut")
+		p.Cwd = folder
+		m := openedList(t,
+			child(mine(10, kitty), 1, 1*mb),
+			child(p, 10, 900*mb),
+			child(mine(12, "/opt/bin/cut"), 10, 10*mb),
+		)
+		// The note gives way to the whole folder.
+		want := "    ├ " + folder + "  un…"
+		if got := nameColumns(m)[1]; got != want {
+			t.Errorf("line = %q, want %q", got, want)
+		}
+		if styled := subStyle.Render(folder); !strings.Contains(m.View().Content, styled) {
+			t.Errorf("missing %q in %q", styled, m.View().Content)
+		}
+	})
 }
 
 func TestGroupingNoteStyles(t *testing.T) {

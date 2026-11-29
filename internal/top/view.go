@@ -317,7 +317,8 @@ func (w *lineWriter) writeLine(line listItem, level openLevel, width int, bigges
 		for _, p := range line.hidden {
 			memory += p.Memory
 		}
-		w.label(line.last, dimStyle, fmt.Sprintf("%d more · %s", len(line.hidden), formatMemory(memory)), "", width)
+		more := fmt.Sprintf("%d more · %s", len(line.hidden), formatMemory(memory))
+		w.label(line.last, dimStyle, []string{more}, "", width)
 		barSpace := 2 + rowBarWidth
 		if w.narrow {
 			barSpace = 0
@@ -342,7 +343,7 @@ func cutNote(note string, room int) string {
 
 // label writes a line below an open row, filling the name column. A long text
 // gives way to its note, but beyond its first part only for a still running mark.
-func (w *lineWriter) label(last bool, style lipgloss.Style, text, note string, width int) {
+func (w *lineWriter) label(last bool, style lipgloss.Style, parts []string, note string, width int) {
 	guide := "├ "
 	if last {
 		guide = "└ "
@@ -350,16 +351,15 @@ func (w *lineWriter) label(last bool, style lipgloss.Style, text, note string, w
 	indent := min(guideIndent, width)
 	guide = ansi.Truncate(guide, width-indent, "")
 	room := width - indent - lipgloss.Width(guide)
-	first, _, _ := strings.Cut(text, "  ")
 	note, noteStyle := w.mark.replace(note)
 	textRoom := room
 	if note != "" {
-		textRoom = max(room-lipgloss.Width("  "+note), min(room, lipgloss.Width(first)))
+		textRoom = max(room-lipgloss.Width("  "+note), min(room, lipgloss.Width(parts[0])))
 	}
 	if reserved := w.mark.reserved(); reserved > 0 {
 		textRoom = room - reserved
 	}
-	text = ansi.Truncate(text, textRoom, "…")
+	text := ansi.Truncate(joinParts(parts), textRoom, "…")
 	note = cutNote(note, room-lipgloss.Width(text))
 	w.space(indent)
 	w.add(guideStyle, guide)

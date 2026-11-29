@@ -360,6 +360,32 @@ func TestQuitAgain(t *testing.T) {
 	})
 }
 
+func TestQuitShortNames(t *testing.T) {
+	long := listProc(mine(20, "/opt/bin/worker", "worker", strings.Repeat("a", 200)), 200*mb, 0)
+	parent := []Process{long, child(mine(21, "/opt/bin/under"), 20, mb)}
+	lines := []struct {
+		name  string
+		model func(t *testing.T) Model
+	}{
+		{"process line", func(t *testing.T) Model {
+			return press(openedList(t, long, worker(21, mb)), keyDown)
+		}},
+		{"tree line", func(t *testing.T) Model { return treeModel(t, 96, long) }},
+		{"tree line with a branch", func(t *testing.T) Model { return treeModel(t, 96, parent...) }},
+	}
+	for _, line := range lines {
+		t.Run(line.name+" already quitting", func(t *testing.T) {
+			m := quitTree(line.model(t), keyX, keyY)
+			assertBottom(t, press(m, keyX), "worker is already quitting")
+		})
+		t.Run(line.name+" already gone", func(t *testing.T) {
+			m := line.model(t)
+			m.cfg.Reader.(*fakeReader).dead = map[Identity]bool{long.ID: true}
+			assertBottom(t, quitTree(m, keyX, keyY), "worker was already gone")
+		})
+	}
+}
+
 func TestQuitFailureNotes(t *testing.T) {
 	t.Run("one gone target is named", func(t *testing.T) {
 		m := press(listModel(t, program(10, "tool", mb)), keyX)

@@ -29,6 +29,7 @@ type confirmBox struct {
 	item    itemKey // the line that is quit
 	all     bool    // the targets are a row of several processes
 	name    string  // the row name or the process line text
+	short   string  // the row name or the process name, for the bottom note
 	folder  string  // only where two app rows share a name
 	targets []Proc
 	// branch is set for a tree line with processes of yours under it: the targets
@@ -70,22 +71,23 @@ func (m *Model) openConfirm(force bool) {
 		line.proc = line.node.proc
 		line.row = rows[line.proc.ID]
 	}
+	// The text of a process line is a whole command line, too long for a note.
+	short := line.row.Name
+	if line.kind != rowLine {
+		short = processName(line.proc)
+	}
+	short = printable(short)
 	if line.row.Key.System {
-		name := line.row.Name
-		if line.kind != rowLine {
-			// The line text is a whole command line, too long for a note.
-			name = processName(line.proc)
-		}
-		m.note = printable(name) + " is a system process and cannot be quit"
+		m.note = short + " is a system process and cannot be quit"
 		return
 	}
-	box := &confirmBox{force: force, item: line.key(), folder: line.row.Folder}
+	box := &confirmBox{force: force, item: line.key(), short: short, folder: line.row.Folder}
 	if line.kind == rowLine {
-		box.name = printable(line.row.Name)
+		box.name = short
 		box.targets = m.withoutSelf(line.row.Procs)
 		box.all = len(box.targets) > 1
 	} else {
-		box.name = processText(line.row, line.proc, m.cfg.Home)
+		box.name = joinParts(processText(line.row, line.proc, m.cfg.Home))
 		box.targets = m.withoutSelf([]Proc{line.proc})
 	}
 	// What the busy line and the warning are about: with a choice, everything a
@@ -93,8 +95,7 @@ func (m *Model) openConfirm(force bool) {
 	widest := box.targets
 	if line.kind == treeLine {
 		if branch := m.withoutSelf(yoursIn(line.node)); len(branch) > len(box.targets) {
-			parts := append([]string{processName(line.proc)}, folderAndArgs(line.proc, m.cfg.Home)...)
-			box.name = printable(strings.Join(parts, "  "))
+			box.name = joinParts(processParts(line.proc, m.cfg.Home))
 			box.branch, widest = branch, branch
 		}
 	}
@@ -112,14 +113,14 @@ func (m *Model) openConfirm(force bool) {
 	if !force {
 		switch m.markOf(line) {
 		case quittingMark:
-			m.note = box.name + " is already quitting"
+			m.note = box.short + " is already quitting"
 			return
 		case stillRunningMark:
 			box.force = true
 		}
 	}
 	top := busiest(widest)
-	box.busiest = processText(rows[top.ID], top, m.cfg.Home)
+	box.busiest = joinParts(processText(rows[top.ID], top, m.cfg.Home))
 	m.confirm = box
 }
 
@@ -211,7 +212,7 @@ func (m *Model) sends(box confirmBox) []tea.Cmd {
 	if !box.force && box.item.kind != treeLine && len(box.apps) > 0 {
 		targets = slices.DeleteFunc(slices.Clone(targets), func(p Proc) bool { return box.apps[p.ID] == "" })
 	}
-	action := &quitAction{name: box.name, targets: len(targets)}
+	action := &quitAction{name: box.short, targets: len(targets)}
 	reader, sender := m.cfg.Reader, m.cfg.Sender
 	cmds := make([]tea.Cmd, len(targets))
 	var branches []Identity
