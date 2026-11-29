@@ -145,9 +145,21 @@ type Model struct {
 	baseline *cpuSample
 	cores    map[Identity]float64 // from the last CPU sample
 	busy     *float64             // busy fraction of the whole Mac, nil if unknown
+
+	reading   bool // a read runs
+	applied   int  // reads that ended outside a freeze, failed ones too
+	refreshID int
+	blurred   bool // false for a terminal that never reports focus
+	frozen    bool
+	freezeID  int
+	note      string // the bottom note, "" if none
 }
 
-func New(cfg Config) Model { return Model{cfg: cfg, open: map[RowKey]openLevel{}} }
+// New returns a model whose first read counts as running, because Init starts
+// it.
+func New(cfg Config) Model {
+	return Model{cfg: cfg, open: map[RowKey]openLevel{}, reading: true}
+}
 
 // Run shows the model full screen until the user quits.
 func Run(cfg Config) error {
@@ -169,11 +181,13 @@ func (m Model) readCmd() tea.Cmd {
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.settle()
 	case tea.KeyPressMsg:
+		m.note = ""
 		switch msg.String() {
 		case "q", "ctrl+c":
 			return m, tea.Quit
@@ -181,17 +195,29 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.openKey(msg.String())
 		case "up", "k", "down", "j", "g", "G":
 			m.moveKey(msg.String())
+			cmd = m.freeze()
 		case "s":
 			m.order = (m.order + 1) % sortOrders
 			m.sortRows()
 			m.settle()
 		}
-	case readMsg:
-		if msg.err == nil {
-			m.apply(msg.start, msg.snap)
+	case tea.FocusMsg:
+		cmd = m.focus(false)
+	case tea.BlurMsg:
+		cmd = m.focus(true)
+	case refreshMsg:
+		if msg.id == m.refreshID {
+			cmd = m.startRead()
 		}
+	case thawMsg:
+		if msg.id == m.freezeID {
+			m.frozen = false
+			cmd = m.startRead()
+		}
+	case readMsg:
+		cmd = m.finishRead(msg)
 	}
-	return m, nil
+	return m, cmd
 }
 
 // apply shows a successful read.

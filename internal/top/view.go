@@ -15,7 +15,7 @@ const (
 	coresWidth     = 8
 	guideIndent    = 4  // before a tree guide, inside the name column
 	otherColumns   = 42 // everything on a list line but the name column
-	linesBelowList = 1  // the help line
+	linesBelowList = 1  // the help line or the bottom note
 )
 
 // Cores from which a number is colored, and below which it is only a dot.
@@ -28,14 +28,28 @@ const (
 func (m Model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
+	v.ReportFocus = true
 	return v
 }
 
-// render is blank until the first read, so the first screen already has memory
-// numbers.
+// render puts the bottom note on the last screen line.
 func (m Model) render() string {
+	lines := m.screen()
+	if m.note != "" {
+		above := max(0, m.height-1)
+		for len(lines) < above {
+			lines = append(lines, "")
+		}
+		lines = append(lines[:above], noteLine(m.note, m.width))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// screen is empty until the first read, so the first screen already has memory
+// numbers.
+func (m Model) screen() []string {
 	if !m.loaded {
-		return ""
+		return nil
 	}
 	lines := m.aboveList()
 	list, selected := m.list()
@@ -45,7 +59,7 @@ func (m Model) render() string {
 	if fit > 1 && top+fit < len(list) {
 		shown[fit-1] = moreBelow(list[top+fit-1:])
 	}
-	return strings.Join(append(lines, shown...), "\n")
+	return append(lines, shown...)
 }
 
 // aboveList are the screen lines before the list.

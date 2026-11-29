@@ -45,8 +45,8 @@ func TestHeaderInitReadsOnce(t *testing.T) {
 		t.Fatal("Init returned no command")
 	}
 	next, follow := m.Update(cmd())
-	if follow != nil || len(clock.timers) != 0 {
-		t.Fatalf("a read must schedule nothing, cmd = %v, timers = %d", follow, len(clock.timers))
+	if follow != nil || len(clock.timers) != 1 {
+		t.Fatalf("a read must only set the next timer, cmd = %v, timers = %d", follow, len(clock.timers))
 	}
 	if screenText(next.(Model)) == "" {
 		t.Fatal("screen still blank after the read")
@@ -227,7 +227,8 @@ func TestHeaderFailedReadKeepsScreen(t *testing.T) {
 	before := m.View().Content
 	clock.Advance(2 * time.Second)
 	m = deliverRead(t, m)
-	if got := m.View().Content; got != before {
+	// Only the bottom note is added below.
+	if got := m.View().Content; !strings.HasPrefix(got, before+"\n") {
 		t.Fatalf("screen changed:\n%q\nwant:\n%q", got, before)
 	}
 }

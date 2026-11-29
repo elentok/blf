@@ -10,6 +10,7 @@ import (
 // Catppuccin Mocha, with the same values as internal/launcher/styles.go. Dark
 // terminals only.
 const (
+	colorBase     = "#1e1e2e"
 	colorSurface0 = "#313244"
 	colorSurface1 = "#45475a"
 	colorSurface2 = "#585b70"
@@ -44,6 +45,7 @@ var (
 	sortedStyle     = lavenderStyle.Bold(true) // the heading of the sorted column
 	processBarStyle = fg(colorSurface2)
 	guideStyle      = fg(colorSurface1)
+	noteStyle       = textStyle.Background(lipgloss.Color(colorBase))
 	// The selected line has the track color as its background.
 	selectedTrackStyle = fg(colorSurface1)
 )

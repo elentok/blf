@@ -28,7 +28,8 @@ func press(m Model, keys ...tea.KeyPressMsg) Model {
 }
 
 // reads delivers the first of the snapshots to a model of the given height, and
-// returns a function that delivers the next one two seconds later.
+// returns a function that delivers the next one two seconds later, or after the
+// freeze that a movement key started.
 func reads(t *testing.T, height int, snaps ...Snapshot) (Model, func(Model) Model) {
 	t.Helper()
 	var script []fakeRead
@@ -37,7 +38,14 @@ func reads(t *testing.T, height int, snaps ...Snapshot) (Model, func(Model) Mode
 	}
 	m, clock := newTestModel(96, height, script...)
 	return deliverRead(t, m), func(m Model) Model {
-		clock.Advance(2 * time.Second)
+		wait := 2 * time.Second
+		if m.frozen {
+			wait = freezeTime
+		}
+		for _, msg := range clock.Advance(wait) {
+			next, _ := m.Update(msg)
+			m = next.(Model)
+		}
 		return deliverRead(t, m)
 	}
 }
@@ -346,6 +354,30 @@ func TestSortSearchKeys(t *testing.T) {
 			">    └ 2 more · 301 MB",
 		)
 		assertSelected(t, press(m, keyK), "    ├ /w6")
+	})
+
+	t.Run("each movement key freezes for 5 seconds after the last one", func(t *testing.T) {
+		keys := map[string]tea.KeyPressMsg{
+			"up": keyUp, "down": keyDown, "j": keyJ, "k": keyK, "g": keyG, "G": keyEnd,
+		}
+		for name, key := range keys {
+			t.Run(name, func(t *testing.T) {
+				alpha := fakeRead{snap: processes(program(1, "alpha", gb))}
+				beta := fakeRead{snap: processes(program(2, "beta", gb))}
+				s := started(t, alpha, alpha, beta, beta)
+				// A read is in flight as the person moves.
+				s.startsAfter(2 * time.Second)
+				s.send(key)
+				s.finish()
+				assertListed(t, s.m, ">  alpha")
+				s.advance(4 * time.Second)
+				s.send(key)
+				// The first freeze would have ended during this wait.
+				s.startsAfter(5 * time.Second)
+				s.finish()
+				assertListed(t, s.m, ">  beta")
+			})
+		}
 	})
 
 	t.Run("a short screen scrolls to the selection", func(t *testing.T) {
