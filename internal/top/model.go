@@ -137,7 +137,11 @@ type Model struct {
 	grouper  grouper
 	rows     []Row // procs grouped, in screen order
 	open     map[RowKey]openLevel
-	selected int // index into lines()
+	selected int      // index into lines()
+	followed *itemKey // nil until the user moves, opens or closes
+	top      int      // the first list screen line shown
+	order    sortOrder
+	capacity capacity
 	baseline *cpuSample
 	cores    map[Identity]float64 // from the last CPU sample
 	busy     *float64             // busy fraction of the whole Mac, nil if unknown
@@ -168,12 +172,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		m.settle()
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "q", "ctrl+c":
 			return m, tea.Quit
 		case "right", "l", "left", "h", "enter":
 			m.openKey(msg.String())
+		case "up", "k", "down", "j", "g", "G":
+			m.moveKey(msg.String())
+		case "s":
+			m.order = (m.order + 1) % sortOrders
+			m.sortRows()
+			m.settle()
 		}
 	case readMsg:
 		if msg.err == nil {
@@ -195,7 +206,10 @@ func (m *Model) apply(start time.Time, snap Snapshot) {
 		cores, known := m.cores[p.ID]
 		m.procs[i] = Proc{Process: p, Cores: cores, CPUKnown: known}
 	}
-	m.rows = byMemory(annotate(m.grouper.Group(m.procs), m.cfg.Home))
+	m.capacity.keep(snap.Totals)
+	m.rows = annotate(m.grouper.Group(m.procs), m.cfg.Home)
+	m.sortRows()
+	m.settle()
 }
 
 // sample computes the CPU numbers against the baseline and replaces it.

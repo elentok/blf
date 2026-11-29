@@ -37,32 +37,87 @@ func (m Model) render() string {
 	if !m.loaded {
 		return ""
 	}
-	lines := []string{""}
-	lines = append(lines, header(m.totals, m.busy, m.width)...)
-	lines = append(lines, "", viewLine(m.width), "", columnHeading(m.width))
-	list := m.list()
-	fit := max(0, m.height-len(lines)-linesBelowList)
-	lines = append(lines, list[:min(fit, len(list))]...)
-	return strings.Join(lines, "\n")
+	lines := m.aboveList()
+	list, selected := m.list()
+	fit := m.listHeight(len(lines))
+	top := scrollTop(m.top, selected, len(list), fit)
+	shown := list[top:min(top+fit, len(list))]
+	if fit > 1 && top+fit < len(list) {
+		shown[fit-1] = moreBelow(list[top+fit-1:])
+	}
+	return strings.Join(append(lines, shown...), "\n")
 }
 
-func viewLine(width int) string {
+// aboveList are the screen lines before the list.
+func (m Model) aboveList() []string {
+	lines := []string{""}
+	lines = append(lines, header(m.totals, m.busy, m.width)...)
+	return append(lines, "", viewLine(m.width, m.order), "", columnHeading(m.width, m.order))
+}
+
+// listHeight is how many screen lines the list gets below the given number.
+func (m Model) listHeight(above int) int { return max(0, m.height-above-linesBelowList) }
+
+// scroll keeps the scroll position, so that the list moves only when the
+// selection would leave it.
+func (m *Model) scroll() {
+	list, selected := m.list()
+	m.top = scrollTop(m.top, selected, len(list), m.listHeight(len(m.aboveList())))
+}
+
+// scrollTop is the first of total lines to show in fit screen lines: the one
+// nearest to top that shows the selected line. With lines hidden below, the last
+// screen line is taken by their count.
+func scrollTop(top, selected, total, fit int) int {
+	last := max(0, total-fit)
+	top = min(top, last, selected)
+	if room := max(1, fit-1); selected >= top+room && top+fit < total {
+		top = selected - room + 1
+	}
+	return max(0, min(top, last))
+}
+
+// moreBelow counts the hidden lines that can be selected, so not the blank ones.
+func moreBelow(hidden []string) string {
+	count := 0
+	for _, line := range hidden {
+		if line != "" {
+			count++
+		}
+	}
+	return dimStyle.Render(fmt.Sprintf("    ↓ %d more", count))
+}
+
+func viewLine(width int, order sortOrder) string {
 	left := "  " + activeViewStyle.Render("Grouped") + "   " + dimStyle.Render("Tree")
-	right := dimStyle.Render("sorted by impact")
+	right := dimStyle.Render("sorted by " + order.String())
 	gap := max(1, width-2-lipgloss.Width(left)-lipgloss.Width(right))
 	return left + strings.Repeat(" ", gap) + right + "  "
 }
 
-func columnHeading(width int) string {
-	return dimStyle.Render(fmt.Sprintf("    %-*s%*s%*s%*s  ", nameWidth(width), "APP",
-		memoryWidth, "MEMORY", 2+rowBarWidth, "", coresWidth, "CORES"))
+// columnHeading marks the sorted column. Impact order sorts by no single one.
+func columnHeading(width int, order sortOrder) string {
+	// fmt pads by runes, which is right for the arrow.
+	column := func(title string, width int, sorted bool) string {
+		style := dimStyle
+		if sorted {
+			title, style = title+" ▾", sortedStyle
+		}
+		return style.Render(fmt.Sprintf("%*s", width, title))
+	}
+	return dimStyle.Render(fmt.Sprintf("    %-*s", nameWidth(width), "APP")) +
+		column("MEMORY", memoryWidth, order == byMemory) +
+		dimStyle.Render(strings.Repeat(" ", 2+rowBarWidth)) +
+		column("CORES", coresWidth, order == byCPU) +
+		dimStyle.Render("  ")
 }
 
 // nameWidth is the name column, which takes the spare width.
 func nameWidth(width int) int { return max(0, width-otherColumns) }
 
-// list returns the screen lines of the list, with a blank line between rows.
-func (m Model) list() []string {
+// list returns the screen lines of the list, with a blank line between rows, and
+// which of them is selected.
+func (m Model) list() (out []string, selectedLine int) {
 	var biggest uint64
 	for _, row := range m.rows {
 		biggest = max(biggest, row.Memory)
@@ -70,23 +125,29 @@ func (m Model) list() []string {
 	lines := m.lines()
 	selected := m.selectedIndex(lines)
 
-	var out []string
 	for i, line := range lines {
 		if line.kind == rowLine && i > 0 {
 			out = append(out, "")
 		}
 		w := lineWriter{selected: i == selected}
+		if w.selected {
+			selectedLine = len(out)
+		}
+		if line.kind == rowLine {
+			w.boldMemory, w.boldCores = m.boldNumbers(line.row)
+		}
 		w.writeLine(line, m.openState(line.row), nameWidth(m.width), biggest, m.cfg.Home)
 		out = append(out, w.String())
 	}
-	return out
+	return out, selectedLine
 }
 
 // lineWriter builds one list line. Every part of the selected line needs the
 // background itself, because each styled part ends with a reset.
 type lineWriter struct {
 	strings.Builder
-	selected bool
+	selected              bool
+	boldMemory, boldCores bool // app rows only
 }
 
 func (w *lineWriter) on(style lipgloss.Style) lipgloss.Style {
@@ -183,7 +244,7 @@ func (w *lineWriter) label(last bool, style lipgloss.Style, text, note string, w
 
 // numbers writes the memory, memory bar and cores columns.
 func (w *lineWriter) numbers(memoryStyle, barStyle lipgloss.Style, memory, biggest uint64, cores float64, known bool) {
-	w.add(memoryStyle, fmt.Sprintf("%*s", memoryWidth, formatMemory(memory)))
+	w.add(memoryStyle.Bold(w.boldMemory), fmt.Sprintf("%*s", memoryWidth, formatMemory(memory)))
 	w.space(2)
 	fraction := 0.0
 	if biggest > 0 {
@@ -196,7 +257,7 @@ func (w *lineWriter) numbers(memoryStyle, barStyle lipgloss.Style, memory, bigge
 	w.WriteString(drawBar(fraction, rowBarWidth, w.on(barStyle), w.on(track)))
 	style, text := coresCell(cores, known)
 	// fmt pads by runes, which is right for the dot and the ellipsis.
-	w.add(style, fmt.Sprintf("%*s", coresWidth, text))
+	w.add(style.Bold(w.boldCores), fmt.Sprintf("%*s", coresWidth, text))
 }
 
 func coresCell(cores float64, known bool) (lipgloss.Style, string) {

@@ -643,7 +643,10 @@ func TestGroupingScreenLayout(t *testing.T) {
 				fg(colorLavender).Bold(true).Underline(true).Render("Grouped"),
 				dimStyle.Render("Tree"),
 				dimStyle.Render(sortName),
-				dimStyle.Render(heading),
+				// Each column heading is styled on its own; none is sorted by.
+				dimStyle.Render(fmt.Sprintf("    %-*s", nameWidth, "APP")),
+				dimStyle.Render("    MEMORY"),
+				dimStyle.Render("   CORES"),
 			} {
 				if !strings.Contains(content, styled) {
 					t.Errorf("missing %q in %q", styled, content)
@@ -675,7 +678,7 @@ func TestGroupingScreenRows(t *testing.T) {
 		"arrow":  subStyle.Render("▸ "),
 		"name":   boldStyle.Render("small"),
 		"count":  dimStyle.Render("  2"),
-		"memory": fg(colorText).Render("    100 MB"),
+		"memory": fg(colorText).Bold(true).Render("    100 MB"),
 		"bar":    bar(100.0/800, 16, lavenderStyle),
 	} {
 		if !strings.Contains(content, styled) {
@@ -752,7 +755,7 @@ func TestGroupingScreenCutToHeight(t *testing.T) {
 	assertList(t, m,
 		listLine("▌ ", "  one", "300 MB", 16, "…"),
 		"",
-		listLine("  ", "  two", "200 MB", 11, "…"),
+		"    ↓ 2 more",
 	)
 }
 
@@ -907,9 +910,10 @@ func TestGroupingScreenOpenKeptAcrossReads(t *testing.T) {
 	m = deliverRead(t, m)
 
 	assertList(t, m,
-		listLine("▌ ", "  other", "4.0 GB", 16, "·"),
+		listLine("  ", "  other", "4.0 GB", 16, "·"),
 		"",
-		listLine("  ", "▾ worker  2", "300 MB", 1, "·"),
+		// Opening started following, so the selection moved with the row.
+		listLine("▌ ", "▾ worker  2", "300 MB", 1, "·"),
 		listLine("  ", "    ├ worker", "200 MB", 1, "·"),
 		listLine("  ", "    └ worker", "100 MB", 0, "·"),
 	)

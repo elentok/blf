@@ -41,6 +41,7 @@ var (
 	plainStyle    = lipgloss.NewStyle()
 
 	activeViewStyle = lavenderStyle.Bold(true).Underline(true)
+	sortedStyle     = lavenderStyle.Bold(true) // the heading of the sorted column
 	processBarStyle = fg(colorSurface2)
 	guideStyle      = fg(colorSurface1)
 	// The selected line has the track color as its background.
