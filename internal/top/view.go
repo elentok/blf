@@ -13,7 +13,7 @@ const (
 	memoryWidth    = 10
 	rowBarWidth    = 16
 	coresWidth     = 8
-	processIndent  = 6  // before a process label, inside the name column
+	guideIndent    = 4  // before a tree guide, inside the name column
 	otherColumns   = 42 // everything on a list line but the name column
 	linesBelowList = 1  // the help line
 )
@@ -76,7 +76,7 @@ func (m Model) list() []string {
 			out = append(out, "")
 		}
 		w := lineWriter{selected: i == selected}
-		w.writeLine(line, m.openState(line.row), nameWidth(m.width), biggest)
+		w.writeLine(line, m.openState(line.row), nameWidth(m.width), biggest, m.cfg.Home)
 		out = append(out, w.String())
 	}
 	return out
@@ -104,7 +104,7 @@ func (w *lineWriter) add(style lipgloss.Style, text string) {
 
 func (w *lineWriter) space(n int) { w.add(plainStyle, strings.Repeat(" ", max(0, n))) }
 
-func (w *lineWriter) writeLine(line listItem, level openLevel, width int, biggest uint64) {
+func (w *lineWriter) writeLine(line listItem, level openLevel, width int, biggest uint64, home string) {
 	w.space(2)
 	if w.selected {
 		w.add(lavenderStyle, "▌ ")
@@ -125,29 +125,60 @@ func (w *lineWriter) writeLine(line listItem, level openLevel, width int, bigges
 		w.add(subStyle, arrow)
 		w.add(boldStyle, name)
 		w.add(dimStyle, count)
-		w.space(width - lipgloss.Width(arrow+name+count))
+		note := line.row.Note
+		if level != closedRow {
+			note = line.row.OpenNote
+		}
+		used := lipgloss.Width(arrow + name + count)
+		note = cutNote(note, width-used)
+		w.add(dimStyle, note)
+		w.space(width - used - lipgloss.Width(note))
 		w.numbers(textStyle, lavenderStyle, line.row.Memory, biggest, line.row.Cores, line.row.CPUKnown)
 	case processLine:
-		w.label(subStyle, processName(line.proc), width)
+		w.label(line.last, subStyle, processText(line.row, line.proc, home), line.proc.Note, width)
 		w.numbers(subStyle, processBarStyle, line.proc.Memory, biggest, line.proc.Cores, line.proc.CPUKnown)
 	case hiddenLine:
 		var memory uint64
 		for _, p := range line.hidden {
 			memory += p.Memory
 		}
-		w.label(dimStyle, fmt.Sprintf("%d more · %s", len(line.hidden), formatMemory(memory)), width)
+		w.label(line.last, dimStyle, fmt.Sprintf("%d more · %s", len(line.hidden), formatMemory(memory)), "", width)
 		w.space(memoryWidth + 2 + rowBarWidth + coresWidth)
 	}
 	w.space(2)
 }
 
-// label writes an indented text that fills the name column.
-func (w *lineWriter) label(style lipgloss.Style, text string, width int) {
-	indent := min(processIndent, width)
-	text = ansi.Truncate(text, width-indent, "…")
+// cutNote is the note with the gap before it, cut to the room that is left.
+func cutNote(note string, room int) string {
+	// Less than the gap, a letter and "…" says nothing.
+	if note == "" || room < 4 {
+		return ""
+	}
+	return ansi.Truncate("  "+note, room, "…")
+}
+
+// label writes a line below an open row, filling the name column. A long text
+// gives way to its note, but never beyond its first part.
+func (w *lineWriter) label(last bool, style lipgloss.Style, text, note string, width int) {
+	guide := "├ "
+	if last {
+		guide = "└ "
+	}
+	indent := min(guideIndent, width)
+	guide = ansi.Truncate(guide, width-indent, "")
+	room := width - indent - lipgloss.Width(guide)
+	first, _, _ := strings.Cut(text, "  ")
+	textRoom := room
+	if note != "" {
+		textRoom = max(room-lipgloss.Width("  "+note), min(room, lipgloss.Width(first)))
+	}
+	text = ansi.Truncate(text, textRoom, "…")
+	note = cutNote(note, room-lipgloss.Width(text))
 	w.space(indent)
+	w.add(guideStyle, guide)
 	w.add(style, text)
-	w.space(width - indent - lipgloss.Width(text))
+	w.add(dimStyle, note)
+	w.space(room - lipgloss.Width(text+note))
 }
 
 // numbers writes the memory, memory bar and cores columns.

@@ -42,6 +42,7 @@ var (
 
 	activeViewStyle = lavenderStyle.Bold(true).Underline(true)
 	processBarStyle = fg(colorSurface2)
+	guideStyle      = fg(colorSurface1)
 	// The selected line has the track color as its background.
 	selectedTrackStyle = fg(colorSurface1)
 )

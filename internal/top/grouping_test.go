@@ -383,7 +383,207 @@ var trackCells = regexp.MustCompile(`\x1b\[38;2;(?:49;50;68|69;71;90)(?:;48;2;49
 
 // moreLine is a stripped "N more" line at 96 columns.
 func moreLine(marker, text string) string {
-	return fmt.Sprintf("  %s%-90s  ", marker, "      "+text)
+	return fmt.Sprintf("  %s%-90s  ", marker, "    └ "+text)
+}
+
+const testHome = "/Users/me"
+
+// openedList is the model after one read at testHome, with the top row open.
+func openedList(t *testing.T, procs ...Process) Model {
+	t.Helper()
+	m, _ := newTestModel(96, 40, fakeRead{snap: Snapshot{Processes: procs}})
+	m.cfg.Home = testHome
+	m, _ = pressKey(deliverRead(t, m), keyRight)
+	return m
+}
+
+// nameColumns are the list lines up to the memory column, without the margin and
+// trailing spaces. Blank lines are dropped.
+func nameColumns(m Model) []string {
+	var out []string
+	for _, line := range screenLines(m)[listStart:] {
+		if line != "" {
+			out = append(out, strings.TrimRight(string([]rune(line)[4:58]), " "))
+		}
+	}
+	return out
+}
+
+func assertNames(t *testing.T, m Model, want ...string) {
+	t.Helper()
+	if got := nameColumns(m); !slices.Equal(got, want) {
+		t.Errorf("names:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// child is p started by parent, with its memory.
+func child(p Proc, parent int, memory uint64) Process {
+	p.PPID = parent
+	return listProc(p, memory, 0)
+}
+
+const kitty = "/Applications/kitty.app/Contents/MacOS/kitty"
+
+func TestGroupingOwnerNotes(t *testing.T) {
+	tests := []struct {
+		name  string
+		procs []Process
+		want  []string
+	}{
+		{"under the highest ancestor", []Process{
+			child(mine(10, kitty), 1, 900*mb),
+			child(mine(11, "/bin/zsh"), 10, 20*mb),
+			child(mine(12, "/opt/bin/tool"), 11, 10*mb),
+		}, []string{"  kitty", "  zsh  under kitty", "  tool  under kitty"}},
+		{"directly under launchd, with launchd listed", []Process{
+			child(system(1, "/sbin/launchd"), 0, 30*mb),
+			child(mine(10, "/opt/bin/tool"), 1, 10*mb),
+		}, []string{"  launchd  system", "  tool"}},
+		{"owner in the same row", []Process{
+			child(mine(10, "/opt/bin/pair"), 1, 20*mb),
+			child(mine(11, "/opt/bin/pair"), 10, 10*mb),
+		}, []string{"▾ pair  2", "    ├ pair", "    └ pair"}},
+		{"system owner", []Process{
+			child(system(10, "/usr/sbin/sshd"), 1, 30*mb),
+			child(mine(11, "/opt/bin/tool"), 10, 10*mb),
+		}, []string{"  sshd  system", "  tool  under sshd"}},
+		{"all processes share an owner name", []Process{
+			child(mine(10, kitty), 1, 900*mb),
+			child(mine(20, kitty), 1, 1*mb),
+			child(mine(11, "/opt/bin/tool"), 10, 20*mb),
+			child(mine(21, "/opt/bin/tool"), 20, 10*mb),
+		}, []string{"▾ kitty  2", "    ├ kitty", "    └ kitty", "▸ tool  2  under kitty"}},
+		{"closed row with different owners", []Process{
+			child(mine(10, kitty), 1, 900*mb),
+			child(mine(11, "/opt/bin/tool"), 10, 20*mb),
+			child(mine(12, "/opt/bin/tool"), 1, 10*mb),
+		}, []string{"  kitty", "▸ tool  2"}},
+		{"open row with different owners", []Process{
+			child(mine(10, kitty), 1, 1*mb),
+			child(mine(11, "/opt/bin/tool"), 10, 900*mb),
+			child(mine(12, "/opt/bin/tool"), 1, 10*mb),
+		}, []string{"▾ tool  2", "    ├ tool  under kitty", "    └ tool", "  kitty"}},
+		{"open row hides the shared owner note", []Process{
+			child(mine(10, kitty), 1, 1*mb),
+			child(mine(11, "/opt/bin/tool"), 10, 900*mb),
+			child(mine(12, "/opt/bin/tool"), 10, 10*mb),
+		}, []string{"▾ tool  2", "    ├ tool  under kitty", "    └ tool  under kitty", "  kitty"}},
+		{"unlisted parent is a top process, and a loop ends", []Process{
+			child(mine(11, "/opt/bin/orphan"), 999, 40*mb),
+			child(mine(12, "/opt/bin/self"), 12, 30*mb),
+			child(mine(13, "/opt/bin/ping"), 14, 20*mb),
+			child(mine(14, "/opt/bin/pong"), 13, 10*mb),
+		}, []string{"  orphan", "  self", "  ping  under pong", "  pong  under ping"}},
+		{"note is cut before the name", []Process{
+			child(mine(10, "/opt/bin/"+strings.Repeat("o", 40)), 1, 20*mb),
+			child(mine(11, "/opt/bin/"+strings.Repeat("n", 40)), 10, 10*mb),
+		}, []string{"  " + strings.Repeat("o", 40), "  " + strings.Repeat("n", 40) + "  under ooo…"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertNames(t, openedList(t, tt.procs...), tt.want...)
+		})
+	}
+}
+
+func TestGroupingFolderNotes(t *testing.T) {
+	const mail = "/Contents/MacOS/Mail"
+	webApp := mine(30, webAppExe, webAppExe, "--bundlepath", testHome+"/Applications/Mail.app")
+	m := openedList(t,
+		child(mine(10, "/Applications/Mail.app"+mail), 1, 900*mb),
+		child(mine(11, "/Applications/Mail.app"+mail), 40, 800*mb),
+		child(webApp, 1, 20*mb),
+		child(mine(40, "/opt/bin/Mail"), 1, 10*mb),
+	)
+
+	assertNames(t, m,
+		"▾ Mail  2  /Applications",
+		"    ├ Mail",
+		"    └ Mail  under Mail",
+		"  Mail  ~/Applications",
+		"  Mail",
+	)
+}
+
+func TestGroupingProcessLines(t *testing.T) {
+	process := func(pid int, path, cwd string, memory uint64, args ...string) Process {
+		p := mine(pid, path, args...)
+		p.Cwd = cwd
+		return listProc(p, memory, 0)
+	}
+	t.Run("program row", func(t *testing.T) {
+		m := openedList(t,
+			process(1, "/opt/bin/node", testHome+"/dev", 30*mb, "node", testHome+"/dev/watch.js", "--out="+testHome),
+			process(2, "/opt/bin/node", "/mnt"+testHome, 20*mb, "node", "watch.js", "a\nb\tc\x1b[1m"),
+			process(3, "/opt/bin/watch", testHome, 10*mb, "watch", testHome+"x", "/mnt"+testHome),
+		)
+		assertNames(t, m,
+			"▾ watch  3",
+			"    ├ ~/dev  ~/dev/watch.js --out=~",
+			"    ├ /mnt/Users/me  watch.js a b c [1m",
+			"    └ ~  /Users/mex /mnt/Users/me",
+		)
+	})
+	t.Run("app bundle row names every process", func(t *testing.T) {
+		m := openedList(t,
+			process(1, kitty, "/", 30*mb, kitty, "--single"),
+			process(2, kitty, "", 20*mb, kitty),
+		)
+		assertNames(t, m, "▾ kitty  2", "    ├ kitty  /  --single", "    └ kitty")
+	})
+	t.Run("cuts arguments, then the folder", func(t *testing.T) {
+		long := strings.Repeat("a", 60)
+		wide := strings.Repeat("界", 30)
+		m := openedList(t,
+			process(1, "/opt/bin/cut", "/src", 30*mb, "cut", long),
+			process(2, "/opt/bin/cut", "/"+long, 20*mb, "cut", "arg"),
+			process(3, "/opt/bin/cut", "/src", 10*mb, "cut", wide),
+		)
+		lines := screenLines(m)[listStart+1:]
+		for i, want := range []string{
+			"    ├ /src  " + strings.Repeat("a", 41) + "…",
+			"    ├ /" + strings.Repeat("a", 46) + "…",
+			"    └ /src  " + strings.Repeat("界", 20) + "…",
+		} {
+			if got := strings.TrimSpace(lines[i]); !strings.HasPrefix(got, strings.TrimSpace(want)) {
+				t.Errorf("line %d = %q, want %q", i, got, want)
+			}
+			if got := ansi.StringWidth(lines[i]); got != 96 {
+				t.Errorf("line %d width = %d, want 96", i, got)
+			}
+		}
+	})
+	t.Run("note keeps its place after cut arguments", func(t *testing.T) {
+		p := mine(11, "/opt/bin/cut", "cut", strings.Repeat("a", 60))
+		p.Cwd = "/src"
+		m := openedList(t,
+			child(mine(10, kitty), 1, 1*mb),
+			child(p, 10, 900*mb),
+			child(mine(12, "/opt/bin/cut"), 10, 10*mb),
+		)
+		want := "    ├ /src  " + strings.Repeat("a", 28) + "…  under kitty"
+		if got := nameColumns(m)[1]; got != want {
+			t.Errorf("line = %q, want %q", got, want)
+		}
+	})
+}
+
+func TestGroupingNoteStyles(t *testing.T) {
+	m := openedList(t,
+		child(mine(10, kitty), 1, 1*mb),
+		child(mine(11, "/opt/bin/tool"), 10, 900*mb),
+		child(mine(12, "/opt/bin/tool"), 10, 10*mb),
+	)
+	content := m.View().Content
+	for name, styled := range map[string]string{
+		"note":  dimStyle.Render("  under kitty"),
+		"guide": fg("#45475a").Render("├ "),
+		"last":  fg("#45475a").Render("└ "),
+	} {
+		if !strings.Contains(content, styled) {
+			t.Errorf("%s: missing %q in %q", name, styled, content)
+		}
+	}
 }
 
 // listStart is the first screen line of the list.
@@ -562,8 +762,8 @@ func TestGroupingScreenProcessLines(t *testing.T) {
 
 	assertList(t, m,
 		listLine("▌ ", "▾ worker  2", "300 MB", 16, "…"),
-		listLine("  ", "      worker", "200 MB", 11, "…"),
-		listLine("  ", "      worker", "100 MB", 5, "…"),
+		listLine("  ", "    ├ worker", "200 MB", 11, "…"),
+		listLine("  ", "    └ worker", "100 MB", 5, "…"),
 	)
 	// The last line is selected, so the others have no background.
 	content := selectLine(m, 2).View().Content
@@ -585,11 +785,11 @@ func TestGroupingScreenMore(t *testing.T) {
 	m, _ = pressKey(m, keyRight)
 
 	top := []string{
-		listLine("  ", "      worker", "600 MB", 5, "…"),
-		listLine("  ", "      worker", "500 MB", 4, "…"),
-		listLine("  ", "      worker", "400 MB", 3, "…"),
-		listLine("  ", "      worker", "300 MB", 2, "…"),
-		listLine("  ", "      worker", "200 MB", 2, "…"),
+		listLine("  ", "    ├ worker", "600 MB", 5, "…"),
+		listLine("  ", "    ├ worker", "500 MB", 4, "…"),
+		listLine("  ", "    ├ worker", "400 MB", 3, "…"),
+		listLine("  ", "    ├ worker", "300 MB", 2, "…"),
+		listLine("  ", "    ├ worker", "200 MB", 2, "…"),
 	}
 	closed := listLine("▌ ", "▸ worker  6", "2.1 GB", 16, "…")
 	open := listLine("▌ ", "▾ worker  6", "2.1 GB", 16, "…")
@@ -603,7 +803,7 @@ func TestGroupingScreenMore(t *testing.T) {
 			m := listModel(t, procs...)
 			m, _ = pressKey(m, keyRight)
 			m, _ = pressKey(selectLine(m, 6), key)
-			rest := listLine("▌ ", "      worker", "100 MB", 1, "…")
+			rest := listLine("▌ ", "    └ worker", "100 MB", 1, "…")
 			unselected := listLine("  ", "▾ worker  6", "2.1 GB", 16, "…")
 			assertList(t, m, slices.Concat([]string{unselected}, top, []string{rest})...)
 
@@ -710,8 +910,8 @@ func TestGroupingScreenOpenKeptAcrossReads(t *testing.T) {
 		listLine("▌ ", "  other", "4.0 GB", 16, "·"),
 		"",
 		listLine("  ", "▾ worker  2", "300 MB", 1, "·"),
-		listLine("  ", "      worker", "200 MB", 1, "·"),
-		listLine("  ", "      worker", "100 MB", 0, "·"),
+		listLine("  ", "    ├ worker", "200 MB", 1, "·"),
+		listLine("  ", "    └ worker", "100 MB", 0, "·"),
 	)
 }
 

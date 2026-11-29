@@ -98,6 +98,7 @@ type Proc struct {
 	Process
 	Cores    float64
 	CPUKnown bool
+	Note     string // the grey note of its line, set by annotate
 }
 
 type Config struct {
@@ -194,7 +195,7 @@ func (m *Model) apply(start time.Time, snap Snapshot) {
 		cores, known := m.cores[p.ID]
 		m.procs[i] = Proc{Process: p, Cores: cores, CPUKnown: known}
 	}
-	m.rows = byMemory(m.grouper.Group(m.procs))
+	m.rows = byMemory(annotate(m.grouper.Group(m.procs), m.cfg.Home))
 }
 
 // sample computes the CPU numbers against the baseline and replaces it.

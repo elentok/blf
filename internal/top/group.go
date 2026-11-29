@@ -22,6 +22,8 @@ type Row struct {
 	Memory   uint64  // sum of members
 	Cores    float64 // sum of members with a known CPU
 	CPUKnown bool    // false when no member has a known CPU
+	Note     string  // of the closed row, set by annotate
+	OpenNote string  // of the open row
 }
 
 func (k RowKey) name() string {

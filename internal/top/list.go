@@ -31,6 +31,7 @@ type listItem struct {
 	row    Row
 	proc   Proc   // processLine only
 	hidden []Proc // hiddenLine only
+	last   bool   // the last line below an open row
 }
 
 // byMemory orders the rows and the processes of each row by memory, biggest
@@ -83,6 +84,7 @@ func (m Model) lines() []listItem {
 		if hidden := row.Procs[len(shown):]; len(hidden) > 0 {
 			lines = append(lines, listItem{kind: hiddenLine, row: row, hidden: hidden})
 		}
+		lines[len(lines)-1].last = true
 	}
 	return lines
 }

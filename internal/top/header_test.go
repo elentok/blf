@@ -166,8 +166,8 @@ func TestHeaderProcessEllipsis(t *testing.T) {
 
 	assertList(t, m,
 		listLine("▌ ", "▾ sync  2", "300 MB", 16, "…"),
-		listLine("  ", "      sync", "200 MB", 11, "…"),
-		listLine("  ", "      sync", "100 MB", 5, "…"),
+		listLine("  ", "    ├ sync", "200 MB", 11, "…"),
+		listLine("  ", "    └ sync", "100 MB", 5, "…"),
 	)
 	if want := dimStyle.Render("       …"); !strings.Contains(m.View().Content, want) {
 		t.Errorf("unknown cores are not dim: %q", m.View().Content)
