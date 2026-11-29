@@ -133,6 +133,8 @@ type Model struct {
 	loaded   bool // a read has succeeded
 	totals   Totals
 	procs    []Proc
+	grouper  grouper
+	rows     []Row // procs grouped
 	baseline *cpuSample
 	cores    map[Identity]float64 // from the last CPU sample
 	busy     *float64             // busy fraction of the whole Mac, nil if unknown
@@ -188,6 +190,7 @@ func (m *Model) apply(start time.Time, snap Snapshot) {
 		cores, known := m.cores[p.ID]
 		m.procs[i] = Proc{Process: p, Cores: cores, CPUKnown: known}
 	}
+	m.rows = m.grouper.Group(m.procs)
 }
 
 // sample computes the CPU numbers against the baseline and replaces it.
