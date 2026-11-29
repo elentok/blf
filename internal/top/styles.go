@@ -22,6 +22,7 @@ const (
 	colorGreen    = "#a6e3a1"
 	colorYellow   = "#f9e2af"
 	colorRed      = "#f38ba8"
+	colorPeach    = "#fab387"
 )
 
 func fg(color string) lipgloss.Style {
@@ -39,7 +40,9 @@ var (
 	yellowStyle   = fg(colorYellow)
 	redStyle      = fg(colorRed)
 	textStyle     = fg(colorText)
+	peachStyle    = fg(colorPeach)
 	plainStyle    = lipgloss.NewStyle()
+	buttonStyle   = fg(colorBase).Background(lipgloss.Color(colorRed)).Bold(true)
 
 	activeViewStyle = lavenderStyle.Bold(true).Underline(true)
 	sortedStyle     = lavenderStyle.Bold(true) // the heading of the sorted column

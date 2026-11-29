@@ -25,15 +25,27 @@ type (
 	thawMsg    struct{ id int }
 )
 
-// startRead returns nil while a read runs or the screen is frozen. A pending
-// refresh timer is replaced by the one the read sets when it ends.
+// paused says whether the screen has to stay as it is, for a freeze or for a
+// confirm box.
+func (m Model) paused() bool { return m.frozen || m.confirm != nil }
+
+// startRead returns nil while a read runs or reads are paused. A pending refresh
+// timer is replaced by the one the read sets when it ends.
 func (m *Model) startRead() tea.Cmd {
-	if m.reading || m.frozen {
+	if m.reading || m.paused() {
 		return nil
 	}
+	m.readAgain = false
 	m.reading = true
 	m.refreshID++
 	return m.readCmd()
+}
+
+// readNow reads at once, or as soon as the running read ends, which started too
+// early to show what changed since.
+func (m *Model) readNow() tea.Cmd {
+	m.readAgain = m.reading
+	return m.startRead()
 }
 
 // schedule replaces the pending refresh timer.
@@ -58,8 +70,8 @@ func (m *Model) focus(blurred bool) tea.Cmd {
 	if !blurred {
 		return m.startRead()
 	}
-	// The end of a read or of the freeze sets the next timer.
-	if m.reading || m.frozen {
+	// The end of a read or of a pause sets the next timer.
+	if m.reading || m.paused() {
 		return nil
 	}
 	return m.schedule()
@@ -73,10 +85,10 @@ func (m *Model) freeze() tea.Cmd {
 }
 
 // finishRead applies a read that has ended and sets the timer for the next one.
-// During a freeze the read is dropped, and the end of the freeze reads again.
+// During a pause the read is dropped, and the end of the pause reads again.
 func (m *Model) finishRead(msg readMsg) tea.Cmd {
 	m.reading = false
-	if m.frozen {
+	if m.paused() {
 		return nil
 	}
 	m.applied++
@@ -91,6 +103,9 @@ func (m *Model) finishRead(msg readMsg) tea.Cmd {
 		if more := len(failures) - 1; more > 0 {
 			m.note += fmt.Sprintf(" (and %d more)", more)
 		}
+	}
+	if m.readAgain {
+		return m.startRead()
 	}
 	return m.schedule()
 }

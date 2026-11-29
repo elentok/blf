@@ -149,6 +149,7 @@ type Model struct {
 	busy     *float64             // busy fraction of the whole Mac, nil if unknown
 
 	reading   bool // a read runs
+	readAgain bool // another read starts when this one ends
 	applied   int  // reads that ended outside a freeze, failed ones too
 	refreshID int
 	blurred   bool // false for a terminal that never reports focus
@@ -156,8 +157,9 @@ type Model struct {
 	freezeID  int
 	note      string // the bottom note, "" if none
 
-	search searchState
-	help   bool // the help box is open
+	search  searchState
+	help    bool        // the help box is open
+	confirm *confirmBox // the open confirm box, nil if none
 }
 
 // cursor is where one view is: each view keeps its own.
@@ -221,7 +223,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// key handles a key press. A typed search and the help box take their own keys.
+// key handles a key press. A typed search and the boxes take their own keys.
 func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
 	if key == "ctrl+c" {
@@ -230,6 +232,9 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	// A note that waits behind a typed search is not cleared by its keys.
 	if m.search.typing {
 		return m.typeKey(msg)
+	}
+	if m.confirm != nil {
+		return m.confirmKey(key)
 	}
 	m.note = ""
 	switch {
@@ -245,6 +250,8 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	case "up", "k", "down", "j", "g", "G":
 		m.moveKey(key)
 		return m.freeze()
+	case "x", "X":
+		m.openConfirm(key == "X")
 	case "s":
 		m.order = (m.order + 1) % sortOrders
 		m.sortRows()

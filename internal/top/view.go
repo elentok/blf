@@ -43,8 +43,15 @@ func (m Model) render() string {
 		}
 		lines = append(lines[:above], m.bottomLine())
 	}
-	if m.help {
-		lines = overlay(lines, helpBox(m.height), m.width)
+	var box []string
+	switch {
+	case m.confirm != nil:
+		box = m.confirm.lines(m.width)
+	case m.help:
+		box = helpBox(m.height)
+	}
+	if box != nil {
+		lines = overlay(lines, box, m.width)
 		lines = lines[:min(len(lines), m.height)]
 	}
 	return strings.Join(lines, "\n")
