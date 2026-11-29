@@ -25,8 +25,8 @@ const (
 // listItem is one line of the list that can be selected.
 type listItem struct {
 	kind   lineKind
-	row    Row
-	proc   Proc   // processLine only
+	row    Row    // of the process, on a treeLine
+	proc   Proc   // processLine and treeLine
 	hidden []Proc // hiddenLine only
 	last   bool   // the last line below an open row
 	node   *treeNode

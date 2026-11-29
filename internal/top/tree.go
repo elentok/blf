@@ -22,27 +22,26 @@ type treeNode struct {
 }
 
 // buildTree arranges the processes of the annotated rows by what started what,
-// and returns the top-level ones.
-func buildTree(rows []Row, home string) []*treeNode {
-	byPID := map[int]*treeNode{}
+// records their nodes in the index and returns the top-level ones.
+func buildTree(rows []Row, ix procIndex, home string) []*treeNode {
 	var nodes []*treeNode
 	for _, row := range rows {
 		for _, p := range row.Procs {
-			node := &treeNode{proc: p, name: processName(p), note: treeNote(row.Folder, p, home)}
-			byPID[p.ID.PID] = node
+			node := &treeNode{proc: p, name: p.displayName(), note: treeNote(row.Folder, p, home)}
+			ix.nodes[p.ID] = node
 			nodes = append(nodes, node)
 		}
 	}
 
 	var roots []*treeNode
 	for _, node := range nodes {
-		parent := startedBy(node, byPID)
-		if parent == nil || inLoop(node, byPID) {
+		parent, listed := ix.byPID[node.proc.PPID]
+		if !listed || !goesUnderParent(node.proc) || ix.inLoop(node.proc) {
 			roots = append(roots, node)
 			continue
 		}
-		node.parent = parent
-		parent.children = append(parent.children, node)
+		node.parent = ix.nodes[parent.ID]
+		node.parent.children = append(node.parent.children, node)
 	}
 	for _, root := range roots {
 		root.sum()
@@ -50,24 +49,21 @@ func buildTree(rows []Row, home string) []*treeNode {
 	return roots
 }
 
-// startedBy is the node a node belongs under, or nil. Nothing goes under launchd,
-// which would otherwise hold nearly every process, and launchd is under nothing.
-func startedBy(node *treeNode, byPID map[int]*treeNode) *treeNode {
-	if node.proc.ID.PID == 1 || node.proc.PPID == 1 {
-		return nil
-	}
-	return byPID[node.proc.PPID]
-}
+// goesUnderParent is false for launchd and what it holds: nothing goes under
+// launchd, which would otherwise hold nearly every process, and launchd is under
+// nothing.
+func goesUnderParent(p Proc) bool { return p.ID.PID != 1 && p.PPID != 1 }
 
-// inLoop says whether the parents of a node lead back to it. A node below a loop
-// is not in it.
-func inLoop(node *treeNode, byPID map[int]*treeNode) bool {
-	seen := map[*treeNode]bool{}
-	for up := startedBy(node, byPID); up != nil && !seen[up]; up = startedBy(up, byPID) {
-		if up == node {
+// inLoop says whether the tree parents of a process lead back to it. A process
+// below a loop is not in it.
+func (ix procIndex) inLoop(p Proc) bool {
+	for child, parent := range ix.parents(p) {
+		if !goesUnderParent(child) {
+			return false
+		}
+		if parent.ID.PID == p.ID.PID {
 			return true
 		}
-		seen[up] = true
 	}
 	return false
 }
@@ -126,31 +122,16 @@ func (m *Model) sortTree(nodes []*treeNode) {
 	}
 }
 
-// treeNodes are all processes of the tree by identity.
-func (m Model) treeNodes() map[Identity]*treeNode {
-	out := map[Identity]*treeNode{}
-	var add func(nodes []*treeNode)
-	add = func(nodes []*treeNode) {
-		for _, node := range nodes {
-			out[node.proc.ID] = node
-			add(node.children)
-		}
-	}
-	add(m.roots)
-	return out
-}
-
 // searchedNodes are the processes the tree shows during a search: the matches and
 // their parents. It is nil without a search, which shows everything.
 func (m Model) searchedNodes() map[*treeNode]bool {
 	if m.search.text == "" {
 		return nil
 	}
-	nodes := m.treeNodes()
 	shown := map[*treeNode]bool{}
 	for _, row := range m.rows {
 		for _, p := range m.matches(row) {
-			for node := nodes[p.ID]; node != nil && !shown[node]; node = node.parent {
+			for node := m.index.nodes[p.ID]; node != nil && !shown[node]; node = node.parent {
 				shown[node] = true
 			}
 		}
@@ -178,7 +159,10 @@ func (m Model) treeLines() []listItem {
 	add = func(node *treeNode, guide, indent string) {
 		children := visible(node.children)
 		open := len(children) > 0 && m.treeIsOpen(node.proc.ID)
-		lines = append(lines, listItem{kind: treeLine, node: node, guide: guide, foldable: len(children) > 0, open: open})
+		lines = append(lines, listItem{
+			kind: treeLine, row: m.index.rows[node.proc.ID], proc: node.proc,
+			node: node, guide: guide, foldable: len(children) > 0, open: open,
+		})
 		if !open {
 			return
 		}
@@ -237,25 +221,21 @@ func (m *Model) switchView() {
 // was started from outside the row.
 func (m *Model) showInTree(key itemKey) itemKey {
 	id := key.proc
-	nodes := m.treeNodes()
 	if key.kind == rowLine || key.kind == hiddenLine {
 		i := slices.IndexFunc(m.rows, func(r Row) bool { return r.Key == key.row })
 		if i < 0 {
 			return key
 		}
-		inRow := map[*treeNode]bool{}
-		for _, p := range m.rows[i].Procs {
-			inRow[nodes[p.ID]] = true
-		}
 		// The processes of a row are already in the sort order.
 		for _, p := range m.rows[i].Procs {
-			if !inRow[nodes[p.ID].parent] {
+			parent := m.index.nodes[p.ID].parent
+			if parent == nil || m.index.rows[parent.proc.ID].Key != key.row {
 				id = p.ID
 				break
 			}
 		}
 	}
-	node := nodes[id]
+	node := m.index.nodes[id]
 	if node == nil {
 		return key
 	}
@@ -271,16 +251,14 @@ func (m *Model) showInTree(key itemKey) itemKey {
 // rowTarget turns a followed tree line into its app row, or into its process line
 // if that row is open.
 func (m Model) rowTarget(key itemKey) itemKey {
-	for _, row := range m.rows {
-		if !slices.ContainsFunc(row.Procs, func(p Proc) bool { return p.ID == key.proc }) {
-			continue
-		}
-		if m.openState(row) == closedRow {
-			return itemKey{kind: rowLine, row: row.Key}
-		}
-		return itemKey{kind: processLine, proc: key.proc}
+	row, listed := m.index.rows[key.proc]
+	if !listed {
+		return key
 	}
-	return key
+	if m.openState(row) == closedRow {
+		return itemKey{kind: rowLine, row: row.Key}
+	}
+	return itemKey{kind: processLine, proc: key.proc}
 }
 
 // openTreeKey handles the open and close keys on a line of the tree.

@@ -99,6 +99,16 @@ type Proc struct {
 	Cores    float64
 	CPUKnown bool
 	Note     string // the grey note of its line, set by annotate
+	display  string // cached by apply, read through displayName
+}
+
+// displayName is processName, which is too slow to repeat in every comparison of
+// a sort.
+func (p Proc) displayName() string {
+	if p.display == "" {
+		return processName(p)
+	}
+	return p.display
 }
 
 type Config struct {
@@ -136,6 +146,7 @@ type Model struct {
 	procs     []Proc
 	grouper   grouper
 	rows      []Row // procs grouped, in screen order
+	index     procIndex
 	rowFolds  folds[RowKey, openLevel]
 	roots     []*treeNode // procs as a tree, in screen order
 	treeFolds folds[Identity, bool]
@@ -296,10 +307,12 @@ func (m *Model) apply(start time.Time, snap Snapshot) {
 	for i, p := range snap.Processes {
 		cores, known := m.cores[p.ID]
 		m.procs[i] = Proc{Process: p, Cores: cores, CPUKnown: known}
+		m.procs[i].display = processName(m.procs[i])
 	}
 	m.capacity.keep(snap.Totals)
-	m.rows = annotate(m.grouper.Group(m.procs), m.cfg.Home)
-	m.roots = buildTree(m.rows, m.cfg.Home)
+	m.index = newProcIndex(m.procs)
+	m.rows = annotate(m.grouper.group(m.procs, m.index), m.index, m.cfg.Home)
+	m.roots = buildTree(m.rows, m.index, m.cfg.Home)
 	m.sortRows()
 	m.settle()
 }

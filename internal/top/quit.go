@@ -75,15 +75,10 @@ func (m *Model) openConfirm(force bool) {
 	if line.kind == hiddenLine {
 		return
 	}
-	rows := m.rowsByProcess()
-	if line.kind == treeLine {
-		line.proc = line.node.proc
-		line.row = rows[line.proc.ID]
-	}
 	// The text of a process line is a whole command line, too long for a note.
 	short := line.row.Name
 	if line.kind != rowLine {
-		short = processName(line.proc)
+		short = line.proc.displayName()
 	}
 	short = printable(short)
 	if line.row.Key.System {
@@ -115,7 +110,7 @@ func (m *Model) openConfirm(force bool) {
 	box.closesSelf = m.anyAncestor(widest)
 	box.apps = map[Identity]string{}
 	for _, p := range widest {
-		if row := rows[p.ID]; isAppItself(row.Key, p) {
+		if row := m.index.rows[p.ID]; isAppItself(row.Key, p) {
 			box.apps[p.ID] = printable(row.Name)
 		}
 	}
@@ -129,19 +124,8 @@ func (m *Model) openConfirm(force bool) {
 		}
 	}
 	top := busiest(widest)
-	box.busiest = joinParts(processText(rows[top.ID], top, m.cfg.Home))
+	box.busiest = joinParts(processText(m.index.rows[top.ID], top, m.cfg.Home))
 	m.confirm = box
-}
-
-// rowsByProcess is the app row of each listed process.
-func (m Model) rowsByProcess() map[Identity]Row {
-	out := map[Identity]Row{}
-	for _, row := range m.rows {
-		for _, p := range row.Procs {
-			out[p.ID] = row
-		}
-	}
-	return out
 }
 
 // withoutSelf are the processes that can be a target: all but blf top's own.
@@ -152,16 +136,12 @@ func (m Model) withoutSelf(procs []Proc) []Proc {
 // anyAncestor says whether one of the processes is an ancestor of blf top, such
 // as its shell or terminal app.
 func (m Model) anyAncestor(procs []Proc) bool {
-	byPID := map[int]Proc{}
-	for _, p := range m.procs {
-		byPID[p.ID.PID] = p
+	self, listed := m.index.byPID[m.cfg.SelfPID]
+	if !listed {
+		return false
 	}
-	seen := map[int]bool{}
-	p, listed := byPID[m.cfg.SelfPID]
-	for listed && !seen[p.ID.PID] {
-		seen[p.ID.PID] = true
-		p, listed = byPID[p.PPID]
-		if listed && slices.ContainsFunc(procs, func(target Proc) bool { return target.ID == p.ID }) {
+	for _, parent := range m.index.parents(self) {
+		if slices.ContainsFunc(procs, func(target Proc) bool { return target.ID == parent.ID }) {
 			return true
 		}
 	}

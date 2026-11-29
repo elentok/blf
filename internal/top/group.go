@@ -57,17 +57,13 @@ type decision struct {
 // decision is dropped: one read can miss a process that is still running.
 const forgetAfter = 3
 
-// Group returns the rows ordered by name, system flag and bundle path, each with
+// group returns the rows ordered by name, system flag and bundle path, each with
 // its members ordered by pid.
-func (g *grouper) Group(procs []Proc) []Row {
+func (g *grouper) group(procs []Proc, ix procIndex) []Row {
 	g.reads++
-	byPID := make(map[int]Proc, len(procs))
-	for _, p := range procs {
-		byPID[p.ID.PID] = p
-	}
 	rows := map[RowKey]*Row{}
 	for _, p := range procs {
-		key := g.rowKey(p, byPID)
+		key := g.rowKey(p, ix)
 		row := rows[key]
 		if row == nil {
 			row = &Row{Key: key, Name: key.name()}
@@ -107,16 +103,16 @@ func compareBool(a, b bool) int {
 	return 1
 }
 
-func (g *grouper) rowKey(p Proc, byPID map[int]Proc) RowKey {
+func (g *grouper) rowKey(p Proc, ix procIndex) RowKey {
 	if !p.Yours {
-		return RowKey{System: true, Program: processName(p)}
+		return RowKey{System: true, Program: p.displayName()}
 	}
 	if outermostApp(p.Path) != "" {
 		return appKey(p)
 	}
 	d, decided := g.joined[p.ID]
 	if !decided {
-		d.row = helpedApp(p, byPID)
+		d.row = helpedApp(p, ix)
 		if g.joined == nil {
 			g.joined = map[Identity]decision{}
 		}
@@ -126,16 +122,16 @@ func (g *grouper) rowKey(p Proc, byPID map[int]Proc) RowKey {
 	if d.row != nil {
 		return *d.row
 	}
-	return RowKey{Program: processName(p)}
+	return RowKey{Program: p.displayName()}
 }
 
 // helpedApp returns the row of the app that p, a service outside every .app,
 // works for, or nil.
-func helpedApp(p Proc, byPID map[int]Proc) *RowKey {
+func helpedApp(p Proc, ix procIndex) *RowKey {
 	if p.PPID != 1 || p.ResponsiblePID == p.ID.PID || !inBundle(p.Path, ".xpc", ".appex") {
 		return nil
 	}
-	app, found := byPID[p.ResponsiblePID]
+	app, found := ix.byPID[p.ResponsiblePID]
 	// A system app's row is a system row, which your process cannot be in.
 	if p.ResponsiblePID == 0 || !found || !app.Yours || outermostApp(app.Path) == "" {
 		return nil
@@ -154,7 +150,7 @@ func appKey(p Proc) RowKey {
 	}
 	// Python.app and its like are only the runner's wrapper, not an app.
 	if runnerName(bundleName(bundle)) != "" && runnerName(programName(p)) != "" {
-		return RowKey{Program: processName(p)}
+		return RowKey{Program: p.displayName()}
 	}
 	return RowKey{Bundle: bundle}
 }

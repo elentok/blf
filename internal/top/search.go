@@ -89,7 +89,7 @@ func searched(p Proc, home string) []string {
 		short = append(short, tildeArg(arg, home))
 	}
 	return []string{
-		processName(p),
+		p.displayName(),
 		p.Cwd, tildePath(p.Cwd, home),
 		printable(strings.Join(args, " ")), printable(strings.Join(short, " ")),
 	}

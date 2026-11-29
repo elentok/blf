@@ -37,6 +37,9 @@ func service(pid int, path string, responsible int) Proc {
 	return p
 }
 
+// Group groups the processes of one read, as apply does.
+func (g *grouper) Group(procs []Proc) []Row { return g.group(procs, newProcIndex(procs)) }
+
 // summary is one line per row: kind, key, name and member pids.
 func summary(rows []Row) []string {
 	var lines []string

@@ -80,7 +80,7 @@ func (m *Model) sortRows() {
 		slices.SortFunc(row.Procs, func(a, b Proc) int {
 			return cmp.Or(
 				cmp.Compare(m.rank(b.Memory, b.Cores), m.rank(a.Memory, a.Cores)),
-				strings.Compare(processName(a), processName(b)),
+				strings.Compare(a.displayName(), b.displayName()),
 				cmp.Compare(a.ID.PID, b.ID.PID),
 			)
 		})
