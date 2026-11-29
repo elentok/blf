@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"os/exec"
 	"time"
 	"unsafe"
 
@@ -40,10 +41,12 @@ type rusageV0 struct {
 }
 
 // staticKey holds the short name too: a process that replaced its program keeps
-// its identity and must be read again.
+// its identity and must be read again. It holds yours because a process that
+// changes user without a new program has details only while it is yours.
 type staticKey struct {
-	id   Identity
-	name string
+	id    Identity
+	name  string
+	yours bool
 }
 
 // staticInfo is what does not change while a process runs one program.
@@ -56,15 +59,20 @@ type staticInfo struct {
 type darwinReader struct {
 	euid         uint32
 	numer, denom uint64 // Mach ticks to nanoseconds
+	host         uint32 // Mach port of this Mac
 	cache        map[staticKey]staticInfo
 	argBuf       []byte
 
-	list        func() ([]unix.KinfoProc, error)
-	rusage      func(pid, flavor int32, buf unsafe.Pointer) int32
-	pidpath     func(pid int32, buf unsafe.Pointer, size uint32) int32
-	pidinfo     func(pid, flavor int32, arg uint64, buf unsafe.Pointer, size int32) int32
-	sysctl      func(mib unsafe.Pointer, miblen uint32, old, oldlen, new unsafe.Pointer, newlen uintptr) int32
-	responsible func(pid int32) int32 // nil if this macOS lacks the symbol
+	list             func() ([]unix.KinfoProc, error)
+	ps               func() *exec.Cmd
+	sysctlRaw        func(name string, args ...int) ([]byte, error)
+	rusage           func(pid, flavor int32, buf unsafe.Pointer) int32
+	pidpath          func(pid int32, buf unsafe.Pointer, size uint32) int32
+	pidinfo          func(pid, flavor int32, arg uint64, buf unsafe.Pointer, size int32) int32
+	sysctl           func(mib unsafe.Pointer, miblen uint32, old, oldlen, new unsafe.Pointer, newlen uintptr) int32
+	hostStatistics   func(host uint32, flavor int32, out, count unsafe.Pointer) int32
+	hostStatistics64 func(host uint32, flavor int32, out, count unsafe.Pointer) int32
+	responsible      func(pid int32) int32 // nil if this macOS lacks the symbol
 }
 
 type symbolLookup func(name string) (uintptr, error)
@@ -92,11 +100,14 @@ func NewReader() (Reader, error) {
 
 func newDarwinReader(lookup symbolLookup) (*darwinReader, error) {
 	r := &darwinReader{
-		euid: uint32(os.Geteuid()),
-		list: func() ([]unix.KinfoProc, error) { return unix.SysctlKinfoProcSlice("kern.proc.all") },
+		euid:      uint32(os.Geteuid()),
+		list:      func() ([]unix.KinfoProc, error) { return unix.SysctlKinfoProcSlice("kern.proc.all") },
+		ps:        psCommand,
+		sysctlRaw: unix.SysctlRaw,
 	}
 
 	var timebase func(info unsafe.Pointer) int32
+	var hostSelf func() uint32
 	required := []struct {
 		name string
 		fn   any
@@ -106,6 +117,9 @@ func newDarwinReader(lookup symbolLookup) (*darwinReader, error) {
 		{"proc_pidinfo", &r.pidinfo},
 		{"sysctl", &r.sysctl},
 		{"mach_timebase_info", &timebase},
+		{"mach_host_self", &hostSelf},
+		{"host_statistics", &r.hostStatistics},
+		{"host_statistics64", &r.hostStatistics64},
 	}
 	// Each symbol is looked up first: registering a missing one panics.
 	for _, s := range required {
@@ -125,6 +139,8 @@ func newDarwinReader(lookup symbolLookup) (*darwinReader, error) {
 		return nil, fmt.Errorf("process reader: mach_timebase_info failed (%d)", ret)
 	}
 	r.numer, r.denom = uint64(info.Numer), uint64(info.Denom)
+	// Asked once: every call adds a reference to the port.
+	r.host = hostSelf()
 
 	// A smaller buffer than the kernel's limit would cut long argument lists.
 	argMax, err := unix.SysctlUint32("kern.argmax")
@@ -136,43 +152,56 @@ func newDarwinReader(lookup symbolLookup) (*darwinReader, error) {
 }
 
 func (r *darwinReader) Read() (Snapshot, error) {
+	// ps ends before the list is read, so the list never holds it.
+	system, psPID, psErr := r.runPS()
 	list, err := r.list()
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("process list: %w", err)
 	}
 
 	var snap Snapshot
+	snap.Totals, snap.Failures = r.totals()
+	if psErr != nil {
+		snap.Failures = append(snap.Failures, psErr)
+	}
 	cache := make(map[staticKey]staticInfo, len(r.cache))
 	for i := range list {
 		k := &list[i]
-		pid, uid := k.Proc.P_pid, k.Eproc.Ucred.Uid
-		if pid == 0 || uid != r.euid {
+		pid := k.Proc.P_pid
+		// The pid of the ended ps may already belong to another process.
+		if pid == 0 || int(pid) == psPID {
 			continue
 		}
-		var usage rusageV0
-		if r.rusage(pid, rusageInfoV0, unsafe.Pointer(&usage)) != 0 {
-			continue
+		p := Process{
+			ID:   identity(k),
+			PPID: int(k.Eproc.Ppid),
+			UID:  k.Eproc.Ucred.Uid,
+			Name: unix.ByteSliceToString(k.Proc.P_comm[:]),
 		}
-		id := identity(k)
-		key := staticKey{id: id, name: unix.ByteSliceToString(k.Proc.P_comm[:])}
+		p.Yours = p.UID == r.euid
+		if p.Yours {
+			var usage rusageV0
+			if r.rusage(pid, rusageInfoV0, unsafe.Pointer(&usage)) != 0 {
+				continue
+			}
+			p.CPUTime = time.Duration((usage.User + usage.System) * r.numer / r.denom)
+			p.Memory = usage.Footprint
+			p.Cwd = r.cwd(pid)
+		} else {
+			e, ok := system[p.ID.PID]
+			if !ok {
+				continue
+			}
+			p.CPUTime, p.Memory, p.Command = e.cpuTime, e.memory, e.command
+		}
+		key := staticKey{id: p.ID, name: p.Name, yours: p.Yours}
 		info, ok := r.cache[key]
 		if !ok {
-			info = r.readStatic(pid)
+			info = r.readStatic(pid, p.Yours)
 		}
 		cache[key] = info
-		snap.Processes = append(snap.Processes, Process{
-			ID:             id,
-			PPID:           int(k.Eproc.Ppid),
-			UID:            uid,
-			Yours:          true,
-			Name:           key.name,
-			Path:           info.path,
-			Args:           info.args,
-			Cwd:            r.cwd(pid),
-			ResponsiblePID: info.responsible,
-			CPUTime:        time.Duration((usage.User + usage.System) * r.numer / r.denom),
-			Memory:         usage.Footprint,
-		})
+		p.Path, p.Args, p.ResponsiblePID = info.path, info.args, info.responsible
+		snap.Processes = append(snap.Processes, p)
 	}
 	r.cache = cache
 	return snap, nil
@@ -189,8 +218,13 @@ func identity(k *unix.KinfoProc) Identity {
 	return Identity{PID: int(k.Proc.P_pid), Start: start.Sec*1_000_000 + int64(start.Usec)}
 }
 
-func (r *darwinReader) readStatic(pid int32) staticInfo {
-	info := staticInfo{path: r.path(pid), args: r.args(pid)}
+// readStatic reads only the path of a system process: macOS refuses the rest.
+func (r *darwinReader) readStatic(pid int32, yours bool) staticInfo {
+	info := staticInfo{path: r.path(pid)}
+	if !yours {
+		return info
+	}
+	info.args = r.args(pid)
 	if r.responsible != nil {
 		info.responsible = max(0, int(r.responsible(pid)))
 	}

@@ -167,24 +167,6 @@ func TestDarwinReaderSelf(t *testing.T) {
 	if p.ResponsiblePID <= 0 {
 		t.Errorf("ResponsiblePID = %d, want a pid", p.ResponsiblePID)
 	}
-	if snap.Totals != (Totals{}) {
-		t.Errorf("Totals = %+v, want empty", snap.Totals)
-	}
-}
-
-func TestDarwinReaderOnlyYourProcesses(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("launchd is yours when the test runs as root")
-	}
-	snap := readSnapshot(t, newTestDarwinReader(t))
-	if _, ok := findPID(snap, 1); ok {
-		t.Error("launchd, a root process, is in the snapshot")
-	}
-	for _, p := range snap.Processes {
-		if p.UID != uint32(os.Geteuid()) || !p.Yours || p.ID.PID == 0 {
-			t.Errorf("unexpected process: %+v", p)
-		}
-	}
 }
 
 func TestDarwinReaderChild(t *testing.T) {
