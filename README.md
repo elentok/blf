@@ -80,6 +80,7 @@ Start a new shell for completions to take effect.
 - `blf dim-path`: read file paths from stdin and dim the directory portion, leaving only the filename at full brightness. Designed for use with `fd | blf dim-path | fzf --ansi`. Respects `NO_COLOR`.
 - `blf clean-url <url>` / `blf clean-url --clipboard`: unwrap redirect-wrapper URLs (e.g. Google search `/url?...&url=`) and strip tracking query params (`utm_*`, `gclid`, `fbclid`, etc.). Pass a URL to print the cleaned result, or use `--clipboard` to read, clean, and write the URL back to the clipboard.
 - `blf sum [-e|--echo]`: sum the first space-delimited value from each stdin line.
+- `blf top`: show what uses your Mac's CPU and memory, in a grouped view or a process tree, and quit or force quit it after a confirm box (macOS only). Main keys: `j`/`k` move, `enter` open or close, `s` sort, `tab` switch view, `/` search, `x`/`X` quit or force quit, `q` exit; `?` shows all.
 - `blf version`: print the current `blf` version.
 - `blf launcher`: Terminal launcher TUI (math, unit/currency conversion, app launch, scripts). Designed to run as a long-lived process inside Kitty's quick-access terminal; Cmd+2 toggles it into view.
 - `blf launcher reindex`: rebuild the application index (`~/.cache/blf/apps.json`) manually. Run this on first use or after installing new apps.

@@ -84,12 +84,15 @@ func (m Model) screen() []string {
 		return nil
 	}
 	lines := m.aboveList()
-	list, selected := m.list()
+	items, slots, selected := m.listSlots()
+	if len(items) == 0 && m.search.text != "" {
+		return append(lines, dimStyle.Render("    no matches"))
+	}
 	fit := m.listHeight(len(lines))
-	top := scrollTop(m.top, selected, len(list), fit)
-	shown := list[top:min(top+fit, len(list))]
-	if fit > 1 && top+fit < len(list) {
-		shown[fit-1] = moreBelow(list[top+fit-1:])
+	top := scrollTop(m.top, selected, len(slots), fit)
+	shown := m.renderSlots(items, slots[top:min(top+fit, len(slots))])
+	if fit > 1 && top+fit < len(slots) {
+		shown[fit-1] = moreBelow(slots[top+fit-1:])
 	}
 	return append(lines, shown...)
 }
@@ -114,8 +117,8 @@ func (m *Model) scroll() {
 	if m.tooSmall() {
 		return
 	}
-	list, selected := m.list()
-	m.top = scrollTop(m.top, selected, len(list), m.listHeight(len(m.aboveList())))
+	_, slots, selected := m.listSlots()
+	m.top = scrollTop(m.top, selected, len(slots), m.listHeight(len(m.aboveList())))
 }
 
 // scrollTop is the first of total lines to show in fit screen lines: the one
@@ -131,10 +134,10 @@ func scrollTop(top, selected, total, fit int) int {
 }
 
 // moreBelow counts the hidden lines that can be selected, so not the blank ones.
-func moreBelow(hidden []string) string {
+func moreBelow(hidden []int) string {
 	count := 0
-	for _, line := range hidden {
-		if line != "" {
+	for _, slot := range hidden {
+		if slot != blankSlot {
 			count++
 		}
 	}
@@ -186,9 +189,30 @@ func barColumns(width int) int {
 	return 2 + rowBarWidth
 }
 
-// list returns the screen lines of the list, with a blank line between rows, and
-// which of them is selected.
-func (m Model) list() (out []string, selectedLine int) {
+// blankSlot is a screen line of the list that shows no item.
+const blankSlot = -1
+
+// listSlots places the items on the screen lines of the list, with a blank line
+// between rows: each slot is an index into items, or blankSlot. It renders
+// nothing, so it is cheap enough for every scroll.
+func (m Model) listSlots() (items []listItem, slots []int, selectedSlot int) {
+	items = m.lines()
+	selected := m.selectedIndex(items)
+	for i, item := range items {
+		if item.kind == rowLine && i > 0 && m.height >= rowGapsBelow {
+			slots = append(slots, blankSlot)
+		}
+		if i == selected {
+			selectedSlot = len(slots)
+		}
+		slots = append(slots, i)
+	}
+	return items, slots, selectedSlot
+}
+
+// renderSlots draws the given part of the list. Only the lines on the screen are
+// drawn: styling the whole list took too much of the CPU limit.
+func (m Model) renderSlots(items []listItem, slots []int) []string {
 	var biggest uint64
 	for _, row := range m.rows {
 		biggest = max(biggest, row.Memory)
@@ -200,20 +224,16 @@ func (m Model) list() (out []string, selectedLine int) {
 			biggest = max(biggest, root.memory)
 		}
 	}
-	lines := m.lines()
-	selected := m.selectedIndex(lines)
-	if len(lines) == 0 && m.search.text != "" {
-		return []string{dimStyle.Render("    no matches")}, 0
-	}
+	selected := m.selectedIndex(items)
 
-	for i, line := range lines {
-		if line.kind == rowLine && i > 0 && m.height >= rowGapsBelow {
+	out := make([]string, 0, len(slots))
+	for _, i := range slots {
+		if i == blankSlot {
 			out = append(out, "")
+			continue
 		}
+		line := items[i]
 		w := lineWriter{selected: i == selected, narrow: isNarrow(m.width), mark: m.markOf(line)}
-		if w.selected {
-			selectedLine = len(out)
-		}
 		level := m.openState(line.row)
 		switch line.kind {
 		case rowLine:
@@ -224,7 +244,7 @@ func (m Model) list() (out []string, selectedLine int) {
 		w.writeLine(line, level, nameWidth(m.width), biggest, m.cfg.Home)
 		out = append(out, w.String())
 	}
-	return out, selectedLine
+	return out
 }
 
 // lineWriter builds one list line. Every part of the selected line needs the
