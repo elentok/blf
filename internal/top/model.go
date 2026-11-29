@@ -187,7 +187,7 @@ func Run(cfg Config) error {
 	if cfg.Clock == nil {
 		cfg.Clock = NewClock()
 	}
-	_, err := tea.NewProgram(New(cfg)).Run()
+	_, err := tea.NewProgram(New(cfg), tea.WithFPS(15)).Run()
 	return err
 }
 
